@@ -1,0 +1,6 @@
+Tidbits
+Copyright (c) 2026 Fatedfr. All rights reserved.
+
+This is not open-source software. You may download, install and use Tidbits, unchanged, for your own play in World of Warcraft, and look at the code to see what it does. Without written permission from the author you may not copy, change, share again or sell any part of it: code, design, texts or pictures.
+
+The typeface Overpass (Media/Kit/Overpass-*.ttf) is not ours. It is used under the SIL Open Font License 1.1, see Media/Kit/Overpass-LICENSE.txt.

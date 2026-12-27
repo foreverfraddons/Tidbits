@@ -1,0 +1,9 @@
+package-as: Tidbits
+
+move-folders:
+  Tidbits/Tidbits: Tidbits
+
+ignore:
+  - README.md
+  - LICENSE
+  - .github
