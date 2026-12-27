@@ -108,6 +108,16 @@ end
 local SNAP = 8
 function A:Snap(p, x, y)
   local _, _, w, h = spot(p.frame)
+  local g = hub.gridSnap
+  if g then          -- (on a grid: the edge or the middle that is nearest to a line goes onto it)
+    local function near(at, half)
+      local best, line, d
+      for _, o in ipairs({ -half, 0, half }) do local l = math.floor((at + o) / g + 0.5) * g; local e = math.abs(l - at - o); if not d or e < d - 0.01 then best, line, d = l - o, l, e end end
+      return best, line
+    end
+    local nx, lx = near(x, w / 2); local ny, ly = near(y, h / 2)
+    return nx, ny, lx, ly
+  end
   local sw, sh = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
   local bx, by, dx, dy = nil, nil, SNAP, SNAP
   local lineX, lineY
@@ -145,15 +155,57 @@ local function guides(lx, ly)
   if lx then lines.v:ClearAllPoints(); lines.v:SetPoint("TOP", lines, "TOP", lx, 0); lines.v:SetPoint("BOTTOM", lines, "BOTTOM", lx, 0) end
   if ly then lines.h:ClearAllPoints(); lines.h:SetPoint("LEFT", lines, "LEFT", 0, ly); lines.h:SetPoint("RIGHT", lines, "RIGHT", 0, ly) end
 end
+-- the least and the most of a size that no page names by its path: from the lines of the editor
+local found = {}
+local function limits(path, v)
+  if not found[path] then
+    local ed = A.cfg.editor
+    if ed and ed.rows then for _, k in ipairs(ed.kinds) do for _, o in ipairs(ed.rows(k[1]) or {}) do if o[1] == "slider" and o[2] == path then found[path] = { o[4], o[5] } end end end end
+    found[path] = found[path] or (type(v) == "number" and v > 10 and { 10, 1000 } or { 0.5, 2 })
+  end
+  return found[path]
+end
+-- the size of a piece: a setting of its addon. Returns now, as it came, least, most, step
+function A:SizeOf(p)
+  local path = p.o.size
+  if not path then return end
+  local d = A.cfg.defaults; for k in path:gmatch("[^%.]+") do d = type(d) == "table" and d[tonumber(k) or k] or nil end
+  local v = A:Get(path); local lim = A.limits[path] or limits(path, v)
+  if type(v) ~= "number" then return end
+  return v, type(d) == "number" and d or v, lim[1], lim[2], lim[2] > 10 and 1 or 0.05
+end
+function A:SizeTo(p, v)
+  local now, _, lo, hi, step = A:SizeOf(p); if not now then return end
+  v = A.Clamp(math.floor(v / step + 0.5) * step, lo, hi)
+  if math.abs(v - now) < 0.001 then return end
+  A:Set(p.o.size, v); A:Fire("MOVED", p.key)
+  C_Timer.After(0.05, function() A:FitBoxes(); if hub.onSized then hub.onSized() end end)
+end
 local STEP = { UP = { 0, 1 }, DOWN = { 0, -1 }, LEFT = { -1, 0 }, RIGHT = { 1, 0 } }
 local function box(p)
   local b = CreateFrame("Button", nil, UIParent)
   p.box = b
   b:SetFrameStrata("FULLSCREEN")
-  b.bg = U.Flat(b, "accent", 0.22); b.bg:SetAllPoints()
+  b.bg = U.Flat(b, "accent", 0.12); b.bg:SetAllPoints()
   b.edge = U.Edge(b, "accent", 1)
   b.name = U.WorldText(b, 13, "gold", true); b.name:SetPoint("CENTER"); b.name:SetText(p.label)
   b.at = U.WorldText(b, 11, "text"); b.at:SetPoint("TOP", b, "BOTTOM", 0, -3)
+  -- its name: in the box, and above it with its size while you point at it or have chosen it
+  b.pct = U.WorldText(b, 11, "gold"); b.pct:SetPoint("LEFT", b.name, "RIGHT", 6, 0)
+  function b:Look(over)
+    local me = hub.picked == p or over
+    b.name:ClearAllPoints(); if me then b.name:SetPoint("BOTTOMLEFT", b, "TOPLEFT", 1, 3) else b.name:SetPoint("CENTER") end
+    local v, d = A:SizeOf(p); b.pct:SetText(me and v and d and d ~= 0 and ("%d%%"):format(v / d * 100 + 0.5) or "")
+    b.at:SetShown(me and true or false); b.bg:SetAlpha(me and 1 or 0.6); if b.grip then b.grip:SetShown(me and true or false) end
+  end
+  if p.o.size then          -- pull the corner: bigger or smaller, the middle stays
+    local g = CreateFrame("Button", nil, b); b.grip = g; g:SetSize(18, 18); g:SetPoint("BOTTOMRIGHT", 3, -3); g:SetFrameLevel(b:GetFrameLevel() + 5)
+    g.t = g:CreateTexture(nil, "OVERLAY"); g.t:SetAllPoints(); g.t:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"); g.h = g:CreateTexture(nil, "HIGHLIGHT"); g.h:SetAllPoints(); g.h:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    local function far() local cx, cy = GetCursorPosition(); local s = UIParent:GetEffectiveScale(); local x, y = spot(p.frame); local mx, my = UIParent:GetCenter(); return math.max(8, math.sqrt((cx / s - mx - x) ^ 2 + (cy / s - my - y) ^ 2)) end
+    g:SetScript("OnMouseDown", function() local v0, d0 = A:SizeOf(p), far(); if not v0 then return end g:SetScript("OnUpdate", function() A:SizeTo(p, v0 * far() / d0) end) end)
+    local function stop() if g:GetScript("OnUpdate") then g:SetScript("OnUpdate", nil); A:FitBoxes() end end
+    g:SetScript("OnMouseUp", stop); g:SetScript("OnHide", stop); g:SetScript("OnEnter", function() b:Look(true) end); g:SetScript("OnLeave", function() b:Look(false) end)
+  end
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:EnableMouseWheel(true)
   b:EnableKeyboard(false)
@@ -204,11 +256,8 @@ local function box(p)
     elseif not b.moved then A:PickBox(p) end
   end)
   b:SetScript("OnMouseWheel", function(_, d)
-    local path = p.o.size
-    if not path then return end
-    local lim = A.limits[path] or { 0.5, 2 }
-    A:Set(path, A.Clamp(A:Get(path) + d * (lim[2] > 10 and 1 or 0.05), lim[1], lim[2]))
-    C_Timer.After(0.05, function() A:FitBoxes() end)
+    local v, _, _, _, step = A:SizeOf(p)
+    if v then A:SizeTo(p, v + d * step) end
   end)
   b:SetScript("OnKeyDown", function(_, key)
     local s = STEP[key]
@@ -223,8 +272,10 @@ local function box(p)
       if hub.endArrange then hub.endArrange() else A:Arrange(false) end
     end
   end)
-  U.Hint(b, p.label, "Drag to move, hold Shift to not snap. Arrow keys move the chosen piece one step, with Shift ten." ..
-    (p.o.size and " The wheel changes its size." or "") .. " Right-click puts it back.")
+  b:HookScript("OnEnter", function() b:Look(true) end); b:HookScript("OnLeave", function() b:Look(false) end)
+  b:Look(false)
+  U.Hint(b, p.label, "Click for its settings. Drag to move, hold Shift to not snap. Arrow keys move the chosen piece one step, with Shift ten." ..
+    (p.o.size and " Pull the corner or turn the wheel for its size." or "") .. " Right-click puts it back.")
   return b
 end
 function A:FitBoxes()
@@ -232,9 +283,10 @@ function A:FitBoxes()
 end
 function A:PickBox(p)
   for _, q in pairs(hub.movers) do
-    if q.box then q.box.edge:Key(q == p and "good" or "accent"); if not InCombatLockdown() then q.box:EnableKeyboard(q == p) end end
+    if q.box then if q == p then hub.picked = p end q.box.edge:Key(q == p and "gold" or "accent"); if not InCombatLockdown() then q.box:EnableKeyboard(q == p) end end
   end
   hub.picked = p
+  for _, q in pairs(hub.movers) do if q.box then q.box:Look(false) end end
   A:Fire("PICKED", p)
   if p then p.addon:PiecePanel(p) end
   if hub.onPick then A.Try(hub.onPick, p) end
@@ -263,9 +315,10 @@ function A:PiecePanel(p)
   if not panel then
     panel = U.Panel(UIParent, "bg", "accent"); panel:SetFrameStrata("TOOLTIP"); panel:SetWidth(270); panel:SetPoint("RIGHT", -20, 0); panel:EnableMouse(true)
     panel.t = U.Text(panel, 14, "accent", true); panel.t:SetPoint("TOPLEFT", 12, -12); panel.t:SetPoint("RIGHT", -12, 0); panel.t:SetWordWrap(false)
-    panel.s = U.Scroll(panel); panel.s:SetPoint("TOPLEFT", 12, -38); panel.s:SetPoint("BOTTOMRIGHT", -8, 10); panel.l = A.E.Lines(panel.s, 246, function() C_Timer.After(0.05, function() A:FitBoxes() end) end)
+    panel.s = U.Scroll(panel); panel.s:SetPoint("TOPLEFT", 12, -38); panel.s:SetPoint("BOTTOMRIGHT", -8, 10); panel.l = A.E.Lines(panel.s, 246, function() C_Timer.After(0.05, function() A:FitBoxes() end) end); panel.l.fold = true
+    panel.l.sized = function(h) panel:SetHeight(math.min(520, h + 56)) end
   end
-  panel.t:SetText(p.label); panel:SetHeight(440); panel:Show(); panel.l:Fill(p.id, list, a); panel:SetHeight(math.min(520, panel.l.h + 56))
+  panel.t:SetText(p.label); panel:Show(); panel.l:Fill(p.id, list, a)
 end
 function A:Arrange(on, quiet)
   if on and InCombatLockdown() then A:Print("not during a fight."); return false end

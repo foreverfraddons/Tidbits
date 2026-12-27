@@ -274,7 +274,7 @@ A.bars = bars
 local function now() if not A.db.bars[A.db.now] then A.db.now = 1 end return A.db.now, A.db.bars[A.db.now] end
 local function opt(kind, key, label, ...)            -- (a setting of the chosen bar)
   local rest = { ... }
-  return { "custom", 40, function(row)
+  return { line = { kind, { function() local _, c = now(); return c[key] end, function(v) local _, c = now(); c[key] = v; A.db.look = "custom"; A:Changed("bars") end }, label, unpack(rest) }, "custom", 40, function(row)
     local t = U.Text(row, 13); t:SetPoint("LEFT", 14, 0); t:SetText(label)
     local function get() local _, c = now(); return c[key] end
     local function set(v) local _, c = now(); c[key] = v; A.db.look = "custom"; A:Changed("bars") end
@@ -359,7 +359,7 @@ local function pickBar(row)
 end
 local pages = {
   { name = "Blocks", { "custom", 42, pickBar }, { "custom", 300, board } },
-  { name = "The bar", { "custom", 42, pickBar }, opt("choice", "look", "Look", LOOKS), opt("choice", "edge", "Where", EDGES), opt("toggle", "full", "From edge to edge"), opt("choice", "when", "Shows", WHEN), opt("slider", "h", "Thickness", 18, 46, 1), opt("slider", "font", "Letters", 9, 20, 1), opt("slider", "gap", "Space between blocks", 2, 40, 1),
+  { name = "The bar", covered = true, { line = { "choice", { function() return (now()) end, function(v) A.db.now = v; A:Changed("now") end }, "Which bar", function() local o = {}; for i = 1, #A.db.bars do o[i] = { i, "Bar " .. i } end return o end }, "custom", 42, pickBar }, opt("choice", "look", "Look", LOOKS), opt("choice", "edge", "Where", EDGES), opt("toggle", "full", "From edge to edge"), opt("choice", "when", "Shows", WHEN), opt("slider", "h", "Thickness", 18, 46, 1), opt("slider", "font", "Letters", 9, 20, 1), opt("slider", "gap", "Space between blocks", 2, 40, 1),
     opt("slider", "back", "Strength of the background", 0, 1, 0.05, function(v) return ("%d%%"):format(v * 100 + 0.5) end), opt("toggle", "line", "Thin line with your experience"), opt("toggle", "over", "In front of everything else") },
   { name = "Details", { "head", "Speak up when" }, { "slider", "limits.gear", "Gear is under", 5, 90, 5, function(v) return v .. "%" end }, { "slider", "limits.bags", "Free bag spaces are", 0, 30, 1 }, { "slider", "limits.items", "Ammo or reagents are", 1, 200, 1 },
     { "head", "How they read" }, { "toggle", "bagsUsed", "Bags: used instead of free" }, { "toggle", "clock24", "Clock with 24 hours" }, { "toggle", "clockServer", "Server time" }, { "toggle", "coords", "Coordinates behind the place" },
@@ -379,7 +379,8 @@ local function preview(box)
     shape(bar, c); arrange(bar, c)
   end
 end
-local editor = { kinds = { { "block", "A block" } }, make = function(h) local x = newCell(h); x.example = true; x:SetPoint("CENTER"); return x end, size = function() local _, c = now(); return 120, c.h end,
+local editor = { part = function(_, id) local o = {}; for _, r in ipairs(pages[2]) do if type(r.line) == "table" and ({ text = { Letters = 1, Thickness = 1 }, small = { Letters = 1 }, icon = { Thickness = 1, ["Space between blocks"] = 1 } })[id][r.line[3]] then o[#o + 1] = r.line end end
+  if id == "text" then for _, r in ipairs(pages[3]) do if r[1] == "toggle" then o[#o + 1] = r end end end return o end, kinds = { { "block", "A block" } }, make = function(h) local x = newCell(h); x.example = true; x:SetPoint("CENTER"); return x end, size = function() local _, c = now(); return 120, c.h end,
   draw = function(x) local _, c = now(); x.block = B.by.gold or B.by.time or select(2, next(B.by)); fillCell(x, c); x:SetSize(x.want or 100, c.h); A:Fit(x, "block") end }
-A:Setup({ editor = editor, name = "Tidbits", slug = "tidbits", rev = 2, version = "0.2.0", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
+A:Setup({ editor = editor, name = "Tidbits", slug = "tidbits", rev = 3, version = "0.3.0", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
   start = function() B.Login(); B.Feeds() end })

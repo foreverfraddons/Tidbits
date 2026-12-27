@@ -174,7 +174,7 @@ local function fine(n) return type(n) == "number" and n == n and math.abs(n) <= 
 local function tidy(p)
   if type(p.ed) == "table" then for k, t in pairs(p.ed) do if type(t) ~= "table" then p.ed[k] = nil else for id, v in pairs(t) do if type(v) ~= "table" then t[id] = nil else
     local function n(key, lo, hi) local q = v[key]; if q ~= nil then v[key] = type(q) == "number" and q == q and A.Clamp(q, lo, hi) or nil end end
-    n("x", -600, 600); n("y", -400, 400); n("s", 0.3, 4); n("o", 0.05, 1); v.hide = v.hide == true or nil; if v.when ~= "fight" and v.when ~= "calm" then v.when = nil end if type(v.col) ~= "string" or not v.col:match("^%x%x%x%x%x%x$") then v.col = nil end
+    n("x", -600, 600); n("y", -400, 400); n("s", 0.3, 4); n("o", 0.05, 1); if not ({ plain = 1, bold = 1, game = 1 })[v.face] then v.face = nil end if not ({ none = 1, thin = 1, thick = 1 })[v.line] then v.line = nil end v.hide = v.hide == true or nil; if v.when ~= "fight" and v.when ~= "calm" then v.when = nil end if type(v.col) ~= "string" or not v.col:match("^%x%x%x%x%x%x$") then v.col = nil end
   end end end end end
   for k, at in pairs(p.pos) do if type(at) ~= "table" or not fine(at[1]) or not fine(at[2]) then p.pos[k] = nil end end
   for k, t in pairs(p.ties) do if type(t) ~= "table" or type(t.to) ~= "string" or not fine(t.x) or not fine(t.y) then p.ties[k] = nil end end

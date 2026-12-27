@@ -136,7 +136,7 @@ local function looksPage()
   end }
   if #A.pieceOrder > 0 then
     rows[#rows + 1] = { "head", "Place on the screen" }
-    rows[#rows + 1] = { "button", function() A:Arrange(not A.arranging) end, "Move the pieces", "Move", hint = "Drag, snap, tie one piece to another. Not during a fight." }
+    rows[#rows + 1] = { "button", function() A:Arrange(not A.arranging) end, "Layout Editor", "Open", hint = "Drag, snap, tie one piece to another. Not during a fight." }
     rows[#rows + 1] = { "button", function() wipe(A.db.pos); wipe(A.db.ties); A:PlaceAll(); A:FitBoxes() end, "Put every piece back where it started", "Put back" }
   end
   return rows
@@ -180,8 +180,9 @@ function A.Page.Build(parent, o)
   parent.collectivePage = P
   local top = CreateFrame("Frame", nil, parent)
   top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT"); top:SetHeight(38)
+  P.top = top
   local sw = U.Check(top, function() return A.db.on end, function(v) A:Set("on", v) end)
-  sw:SetPoint("RIGHT", -14, 0)
+  sw:SetPoint("TOPRIGHT", -14, -9)
   U.Hint(sw, "Use " .. A.cfg.name, "Switched off, nothing of it runs.")
   P.sw = sw; sw:SetShown(not cfg.bare)
   local adv = U.Button(top, "Advanced", 86, function() A.sv.global.adv = not A.sv.global.adv; P:Read() end, 24)
@@ -210,14 +211,30 @@ function A.Page.Build(parent, o)
   end
   P.single = cfg.bare and #list == 1
   local under = P.single and 0 or show and (42 + (cfg.previewHeight or 150) + 6) or 42
-  local x = 12
   for i, l in ipairs(list) do
-    local b = U.Button(top, l[1], 10, function() P:Open(i) end, 24)
-    b:SetWidth(math.max((b.text:GetStringWidth() or 40) + 22, 54))
-    b:SetPoint("LEFT", x, 0)
-    x = x + b:GetWidth() + 5; b:SetShown(not P.single)
+    local b = U.Button(top, l[1], 10, function() P:Open(i) end, 24); b:SetShown(not P.single)
     P.tabs[i] = b
   end
+  -- the names of the pages: on one line when they fit next to the switch, closer together when that is enough, or on two lines
+  P.dy = 0
+  local function place(i) local s = P.pages[i]; if s then s:SetPoint("TOPLEFT", 0, -(list[i][3] and 42 or under) - P.dy) end end
+  local function tabs()
+    local w = top:GetWidth() or 0
+    if P.single or w < 100 then return end
+    local room, sum, pad, gap = w - 12 - (cfg.bare and 12 or 172), 0, 22, 5
+    for _, b in ipairs(P.tabs) do sum = sum + (b.text:GetStringWidth() or 40) end
+    local n = #P.tabs
+    if sum + n * 22 + (n - 1) * 5 > room then pad, gap = 12, 3 end
+    local x, line = 12, 0
+    for _, b in ipairs(P.tabs) do
+      local bw = math.max((b.text:GetStringWidth() or 40) + pad, pad == 22 and 54 or 40)
+      if line == 0 and x + bw > room + 12 then x, line = 12, 1 end
+      b:SetWidth(bw); b:ClearAllPoints(); b:SetPoint("TOPLEFT", x, -7 - line * 28); x = x + bw + gap
+    end
+    local dy = line * 28
+    if dy ~= P.dy then P.dy = dy; top:SetHeight(38 + dy); if show then show:SetPoint("TOPLEFT", 12, -42 - dy) end for i in pairs(P.pages) do place(i) end end
+  end
+  top:SetScript("OnSizeChanged", function() tabs() end)
   function P:Open(i)
     U.CloseMenu()
     P.now = i
@@ -226,9 +243,9 @@ function A.Page.Build(parent, o)
     if show then show:SetShown(not list[i][3]) end          -- (the editor has the whole place to itself)
     if not P.pages[i] then
       local s = U.Scroll(parent)
-      s:SetPoint("TOPLEFT", 0, -(list[i][3] and 42 or under)); s:SetPoint("BOTTOMRIGHT", 0, 8)
+      s.P = P; s:SetPoint("BOTTOMRIGHT", 0, 8)
       s.rows = {}
-      P.pages[i] = s
+      P.pages[i] = s; place(i)
       s.child:SetWidth(math.max((parent:GetWidth() or 640) - 12, 100))
       for n, o in ipairs(list[i][2]) do s.rows[n] = buildRow(s, o) end
       s.sized = function() if P.now == i then layout(s, not A.sv.global.adv) end end
@@ -236,7 +253,7 @@ function A.Page.Build(parent, o)
     P:Read()
   end
   function P:Read()
-    adv:Mark(A.sv.global.adv)
+    tabs(); adv:Mark(A.sv.global.adv)
     sw:Read()
     local s = P.pages[P.now]
     if s then layout(s, not A.sv.global.adv) end

@@ -5,7 +5,7 @@ local ADDON, A = ...
 local U = A.UI
 local E = { made = setmetatable({}, { __mode = "k" }) }
 A.E = E
--- o: text = true (letters), rows = {...settings of its own}, noMove, noSize
+-- o: text = true (letters), noMove, noSize, on = { path(kind), get(kind), set(kind, v), hides } (its switch is a setting of the addon; hides: off only hides it here), after = function(strength) (for what does not fade with its frame: a 3D figure)
 function A:Part(f, id, label, r, o)
   o = o or {}
   f.parts = f.parts or {}
@@ -34,6 +34,7 @@ local function weaken(r, m, k)
   end
   m.k = k; cls.SetAlpha(r, m.want * k)
 end
+E.FACES = { plain = U.FONT, bold = U.BOLD, game = STANDARD_TEXT_FONT }; E.OUTLINES = { none = "", thin = "OUTLINE", thick = "THICKOUTLINE" }
 local fight = false
 local function strength(p, v) if v.hide then return 0 end if (v.when == "fight" and not fight or v.when == "calm" and fight) and not A.arranging and not p.frame.edStage then return 0 end return v.o or 1 end
 local function fit(p, v, k)
@@ -52,12 +53,20 @@ local function fit(p, v, k)
   end
   local s = v.s or 1
   if p.o.text then
-    local f, z, fl = r:GetFont(); if f then if not near(z, m.zOurs) then m.z = z end local want = math.max(6, m.z * s); if not near(z, want) then r:SetFont(f, want, fl or "") end m.zOurs = s ~= 1 and select(2, r:GetFont()) or nil end
+    local f, z, fl = r:GetFont()
+    if f then
+      fl = fl or ""; local o = m.tOurs
+      if not (o and o[1] == f and near(o[2], z) and o[3] == fl) then m.f, m.z, m.fl = f, z, fl end          -- (what the addon itself wrote there last)
+      local wf, wz, wl = v.face and E.FACES[v.face] or m.f, math.max(6, m.z * s), v.line and E.OUTLINES[v.line] or m.fl
+      if wf ~= f or not near(wz, z) or wl ~= fl then r:SetFont(wf, wz, wl) end
+      if s ~= 1 or v.face or v.line then local a, b, c = r:GetFont(); m.tOurs = { a, b, c or "" } else m.tOurs = nil end
+    end
   elseif r.SetScale and r:GetObjectType() ~= "Texture" then          -- (done above)
   elseif s ~= 1 or m.wOurs then local w, h = r:GetSize(); if not near(w, m.wOurs) or not near(h, m.hOurs) then m.w, m.h = w, h end r:SetSize(m.w * s, m.h * s); if s ~= 1 then m.wOurs, m.hOurs = r:GetSize() else m.wOurs, m.hOurs = nil, nil end end
   local a = strength(p, v)
   if v.hide or v.o or v.when and v.when ~= "always" then weaken(r, m, a) else weaken(r, m) end
   if p.o.text then if v.col then hold(r, "SetTextColor", U.Hex(v.col)); m.c = true elseif m.c then m.c = nil; hold(r, "SetTextColor"); if not U.Repaint(r) then r:SetTextColor(1, 1, 1) end end end
+  if p.o.after then p.o.after(a) end
 end
 -- f: a frame with parts; kind: which one it is ("player", "party" ...); k: drawn this much smaller or bigger than set
 function A:Fit(f, kind, k)
@@ -79,9 +88,54 @@ local function put(kind, id, key, val)
 end
 E.Get, E.Put = get, put
 local undo = {}
-local function mark() undo[#undo + 1] = A.Copy(A.db.ed); if #undo > 40 then table.remove(undo, 1) end end
+local function step(x) undo[#undo + 1] = x; if #undo > 60 then table.remove(undo, 1) end end
+local function mark() step({ ed = A.Copy(A.db.ed) }) end
+local last = {}
+local function markSet(o) local q, t = o[2], GetTime(); if last[1] ~= q or t - last[2] > 1 then if type(q) == "table" then step({ fn = q[2], v = A.Copy(q[1]()) }) else step({ path = q, v = A.Copy(A:Get(q)) }) end end last[1], last[2] = q, t end          -- (one pull at a slider is one step)
 E.Mark = mark
 for _, m in ipairs({ "PROFILE", "LOOK" }) do A:Listen(m, function() wipe(undo) end) end
+-- ---------------------------------------------------------------- which settings belong to what
+local ALL = "*"          -- (nothing chosen: the whole thing)
+E.ALL = ALL
+local SHOWN = { toggle = true, slider = true, choice = true, colour = true, button = true, edit = true, head = true, text = true }
+local function fits(x, kind) return x == nil or x == kind or type(x) == "function" and x(kind) end
+local function idOf(o) return type(o[2]) == "string" and o[1] ~= "head" and o[1] ~= "text" and o[2] or nil end
+-- cfg.editor.parts = { [part] = { "path of a setting on any page" ... } }, or a function(kind) that gives such a list; cfg.editor.part(kind, part) = more lines
+function E.PartsOf(kind) local p = A.cfg.editor.parts; if type(p) == "function" then p = p(kind) end return p or {} end
+-- a line of a page as it reads here: what a page draws by hand can say how it reads at the side (o.line, a line or a function(kind))
+local function plain(o, kind) local l = o.line; if type(l) == "function" then l = l(kind) end return l or o end
+local function byPath(kind) local o = {}; for _, pg in ipairs(A.cfg.pages) do for _, r in ipairs(pg) do r = plain(r, kind); local p = idOf(r); if p and not o[p] then o[p] = r end end end return o end
+function E.RowsFor(kind, id)
+  local cfg, rows, seen = A.cfg.editor, {}, {}
+  local function add(o) local p = idOf(o); if p then if seen[p] then return end seen[p] = true end rows[#rows + 1] = o end
+  if id ~= ALL then
+    for _, o in ipairs(cfg.part and cfg.part(kind, id) or {}) do add(o) end
+    local all = byPath(kind)
+    for _, path in ipairs(E.PartsOf(kind)[id] or {}) do if all[path] then add(all[path]) end end
+    return rows
+  end
+  for _, o in ipairs(cfg.rows and cfg.rows(kind) or {}) do add(o) end
+  if #A.cfg.looks > 0 then
+    local l = { { "custom", "Your own" } }; for _, x in ipairs(A.cfg.looks) do l[#l + 1] = { x.id, x.name } end
+    add({ "choice", { function() return A.db.look end, function(v) if v ~= "custom" then A:UseLook(v) end end }, "Look", function() local o = {}; for i, x in ipairs(l) do o[i] = x end for n in pairs(A.sv.layouts) do o[#o + 1] = { n, n } end return o end })
+  end
+  add({ "slider", "round", "Roundness of every corner", 0, 12, 1, function(v) return v == 0 and "Square" or tostring(v) end, show = function() return A.hub.round == nil end })
+  for _, pg in ipairs(A.cfg.pages) do
+    if not pg.noPreview or pg.inEditor then
+      if fits(pg.of, kind) then
+        local got, more = {}, false
+        for _, o in ipairs(pg) do if fits(o.of, kind) then o = plain(o, kind); if SHOWN[o[1]] then local p = idOf(o); if not (p and seen[p]) then got[#got + 1] = o end elseif not pg.covered then more = true end end end
+        local real = 0; for _, o in ipairs(got) do if o[1] ~= "head" and o[1] ~= "text" then real = real + 1 end end
+        if real > 0 or more then
+          if not (got[1] and got[1][1] == "head") then rows[#rows + 1] = { "head", pg.name } end
+          for i, o in ipairs(got) do local nxt = got[i + 1]; if not (o[1] == "head" and (not nxt or nxt[1] == "head")) then add(o) end end
+          if more then rows[#rows + 1] = { "button", function() if E.owner then E.owner:OpenNamed(pg.name) end end, "Open the page " .. pg.name, hint = "The lists on that page need more room than there is here." } end
+        end
+      end
+    end
+  end
+  return rows
+end
 local NINE = { { "TOPLEFT", -1, 1 }, { "TOP", 0, 1 }, { "TOPRIGHT", 1, 1 }, { "LEFT", -1, 0 }, { "CENTER", 0, 0 }, { "RIGHT", 1, 0 }, { "BOTTOMLEFT", -1, -1 }, { "BOTTOM", 0, -1 }, { "BOTTOMRIGHT", 1, -1 } }
 
 -- a short list of settings in a narrow place. holder: a U.Scroll; list: lines like on a settings page; a: whose settings they are; done: after each change
@@ -89,20 +143,34 @@ function E.Lines(holder, w, done)
   local L = { made = {}, all = {} }
   function L:Fill(key, list, a)
     for _, r in ipairs(L.all) do r:Hide() end
+    L.opened = {}          -- (every category closed)
     local rows, y = L.made[key], 0
     if not rows then
       rows = {}; L.made[key] = rows
       for _, o in ipairs(list) do
         local kind = o[1]
-        local r = CreateFrame("Frame", nil, holder.child); r.o = o; r:SetHeight(kind == "slider" and 42 or kind == "head" and 30 or 30); L.all[#L.all + 1] = r; rows[#rows + 1] = r
-        if kind == "head" then local t = U.Text(r, 13, "accent", true); t:SetPoint("BOTTOMLEFT", 0, 5); t:SetText(o[2]); local l = U.Flat(r, "line", 1); l:SetPoint("BOTTOMLEFT"); l:SetPoint("BOTTOMRIGHT", -4, 0); l:SetHeight(1)
+        local r = CreateFrame("Frame", nil, holder.child); r.o = o; r:SetHeight(kind == "slider" and 42 or 30); L.all[#L.all + 1] = r; rows[#rows + 1] = r
+        if kind == "head" and L.fold then          -- (a category: click it to open or close it)
+          r.b = CreateFrame("Button", nil, r); r.b:SetPoint("TOPLEFT", 0, -2); r.b:SetPoint("BOTTOMRIGHT", -4, 2); r.b.bg = U.Round(r.b, "panel"); r.b.bg:SetAllPoints()
+          local t = U.Text(r.b, 13, "accent", true); t:SetPoint("LEFT", 9, 0); t:SetPoint("RIGHT", -26, 0); t:SetWordWrap(false); t:SetText(o[2]); r.b.sign = U.Text(r.b, 15, "button", true); r.b.sign:SetPoint("RIGHT", -10, 0)
+          r.b:SetScript("OnEnter", function() U.Wear(r.b.bg, "hover") end); r.b:SetScript("OnLeave", function() U.Wear(r.b.bg, "panel") end)
+          r.b:SetScript("OnClick", function() U.CloseMenu(); L.opened[r] = not L.opened[r] or nil; L:Read() end)
+        elseif kind == "head" then local t = U.Text(r, 13, "accent", true); t:SetPoint("BOTTOMLEFT", 0, 5); t:SetText(o[2]); local l = U.Flat(r, "line", 1); l:SetPoint("BOTTOMLEFT"); l:SetPoint("BOTTOMRIGHT", -4, 0); l:SetHeight(1)
+        elseif kind == "text" then r.words = U.Text(r, 11, "soft"); r.words:SetPoint("TOPLEFT", 0, -4); r.words:SetWidth(w - 16); r.words:SetWordWrap(true)
+        elseif kind == "edit" then local t = U.Text(r, 12, "text"); t:SetPoint("TOPLEFT", 0, -4); t:SetWidth(w - 16); t:SetWordWrap(false); t:SetText(o[3]); r:SetHeight(54); r.e = U.Edit(r, w - 16, o[4], function(v) o[2](v); if done then done() end end); r.e:SetPoint("BOTTOMLEFT", 0, 4)
         elseif kind == "button" then r.c = U.Button(r, o[3], w - 16, function() o[2](); if done then done() end L:Read() end, 25); r.c:SetPoint("LEFT"); if o.hint then U.Hint(r.c, o[3], o.hint) end
         else
           local t = U.Text(r, 12, "text"); t:SetText(o[3])
           local function get() if type(o[2]) == "table" then return o[2][1]() end return a:Get(o[2]) end
-          local function set(v) if type(o[2]) == "table" then o[2][2](v) else a:Set(o[2], v) end if done then done() end C_Timer.After(0, function() if holder:IsVisible() then L:Read() end end) end
+          local function set(v) if L.before then L.before(o) end if type(o[2]) == "table" then o[2][2](v) else a:Set(o[2], v) end if done then done() end C_Timer.After(0, function() if holder:IsVisible() then L:Read() end end) end
           if kind == "slider" then t:SetPoint("TOPLEFT", 0, -2); r.c = U.Slider(r, w - 16, o[4], o[5], o[6], get, set, o[7]); r.c:SetPoint("BOTTOMLEFT")
-          else t:SetPoint("LEFT"); r.c = kind == "toggle" and U.Check(r, get, set) or kind == "choice" and U.Choice(r, o.w or math.min(130, w * 0.52), o[4], get, set) or U.Swatch(r, get, set); r.c:SetPoint("RIGHT", -4, 0) end
+          else
+            local cw = kind == "toggle" and 38 or kind == "choice" and (o.w or math.min(130, w * 0.52)) or 46
+            local long = (t:GetStringWidth() or 0) > w - cw - 26
+            if long and kind == "choice" then cw = w - 16; r:SetHeight(52); t:SetPoint("TOPLEFT", 0, -4) else t:SetPoint("LEFT"); if long then t:SetWidth(w - cw - 24); t:SetWordWrap(true); r:SetHeight(38) end end          -- (a long name goes on two lines, or over its box)
+            r.c = kind == "toggle" and U.Check(r, get, set) or kind == "choice" and U.Choice(r, cw, o[4], get, set) or U.Swatch(r, get, set)
+            if long and kind == "choice" then r.c:SetPoint("BOTTOMLEFT", 0, 2) else r.c:SetPoint("RIGHT", -4, 0) end
+          end
           if o.hint then r:EnableMouse(true); U.Hint(r, o[3], o.hint) end
         end
       end
@@ -110,12 +178,17 @@ function E.Lines(holder, w, done)
     L.now = rows; L:Read()
   end
   function L:Read()
-    local y = 0
+    local y, shut = 0, false
     for _, r in ipairs(L.now or {}) do
-      local ok = not r.o.show or A.Try(r.o.show); r:SetShown(ok and true or false)
+      local ok = not r.o.show or A.Try(r.o.show)
+      if r.b then shut = not L.opened[r]; r.b.sign:SetText(shut and "+" or "-") elseif shut then ok = false end
+      r:SetShown(ok and true or false)
+      if ok and r.words then r.words:SetText(type(r.o[2]) == "function" and A.Try(r.o[2]) or type(r.o[2]) == "string" and r.o[2] or ""); r:SetHeight((r.words:GetStringHeight() or 12) + 10) end
       if ok then r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -y); r:SetPoint("RIGHT"); if r.c and r.c.Read then r.c:Read() end y = y + r:GetHeight() + 2 end
     end
+    if L.tail then L.tail:ClearAllPoints(); L.tail:SetPoint("TOPLEFT", 0, -y); L.tail:SetShown(L.tailOn == true); if L.tailOn then y = y + L.tail:GetHeight() end end
     L.h = y; holder.child:SetHeight(math.max(y, 1)); holder.Draw()
+    if L.sized then L.sized(y) end
   end
   return L
 end
@@ -128,9 +201,12 @@ end
 -- cfg.editor = { kinds = { { "player", "You" } ... }, make = function(holder, kind) -> frame with parts, draw = function(frame, kind) (lays it out with an example, ends in A:Fit), size = function(kind) -> w, h, rows = function(kind) -> settings of the whole thing }
 function E.Page(row)
   local cfg = A.cfg.editor
-  local P = { kind = cfg.kinds[1][1], zoom = 2, px = 0, py = 0, fitNow = true }
+  local P = { kind = cfg.kinds[1][1], part = ALL, zoom = 2, px = 0, py = 0, fitNow = true }
   E.P = P
-  local H, SIDE = 452, 236
+  local page = row:GetParent() and row:GetParent():GetParent(); P.owner = page and page.P
+  -- as high as the place it is in, and a wider side where there is room
+  local function high() local s = row:GetParent() and row:GetParent():GetParent(); return math.max(452, math.floor((s and s:GetHeight() or 0) + 0.5) - 14) end
+  local H, SIDE = high(), (row:GetParent():GetWidth() or 0) > 790 and 290 or 256
   local stage = U.Panel(row, "foot", "line"); stage:SetPoint("TOPLEFT", 12, -34); stage:SetPoint("BOTTOMRIGHT", -SIDE - 18, 34); stage:SetClipsChildren(true)
   local ground = stage:CreateTexture(nil, "BACKGROUND", nil, 1); ground:SetTexture(U.M .. "ground"); ground:SetPoint("TOPLEFT", 1, -1); ground:SetPoint("BOTTOMRIGHT", -1, 1)
   local net = CreateFrame("Frame", nil, stage); net:SetAllPoints(); net.l = {}
@@ -166,13 +242,13 @@ function E.Page(row)
   local function tool(t, w, fn, tip) local b = U.Button(tools, t, w, fn, 22); b:SetPoint("RIGHT", -bx, 0); bx = bx + w + 4; U.Hint(b, t, tip); return b end
   tool("Fit", 36, function() P.fitNow = true; P:Draw() end, "The whole thing in view."); tool("+", 24, function() zoom(P.zoom + 0.25) end, "Closer. The mouse wheel does it too."); tool("-", 24, function() zoom(P.zoom - 0.25) end, "Further away.")
   P.gridB = tool("Grid", 44, function() A.sv.global.edGrid = A.sv.global.edGrid == false; grid(); P:Side() end, "Parts settle on whole steps and on each other. Hold Shift for free moving.")
-  P.undoB = tool("Undo", 48, function() local u = table.remove(undo); if u then A.db.ed = u; sync() end end, "One step back.")
+  P.undoB = tool("Undo", 48, function() local u = table.remove(undo); if not u then return end if u.ed then A.db.ed = u.ed elseif u.fn then u.fn(u.v) else A:Set(u.path, u.v) end last[1] = nil; sync() end, "One step back, also for the settings at the side.")
   -- empty ground: drag moves the view
   stage:EnableMouse(true); stage:EnableMouseWheel(true)
   stage:SetScript("OnMouseWheel", function(_, d) zoom(P.zoom + d * 0.25) end)
-  stage:SetScript("OnMouseDown", function() local cx, cy = GetCursorPosition(); local s = stage:GetEffectiveScale(); local gx, gy = P.px - cx / s, P.py - cy / s; stage:SetScript("OnUpdate", function() local mx, my = GetCursorPosition(); P.px, P.py = gx + mx / s, gy + my / s; P.fitNow = nil; place(); P:Hits() end) end)
+  stage:SetScript("OnMouseDown", function(_, btn) local cx, cy = GetCursorPosition(); local s = stage:GetEffectiveScale(); local gx, gy = P.px - cx / s, P.py - cy / s; P.click = btn ~= "RightButton"; stage:SetScript("OnUpdate", function() local mx, my = GetCursorPosition(); if P.click and math.abs(mx - cx) < 3 and math.abs(my - cy) < 3 then return end P.click = nil; P.px, P.py = gx + mx / s, gy + my / s; P.fitNow = nil; place(); P:Hits() end) end)
   local function letgo() stage:SetScript("OnUpdate", nil) end
-  stage:SetScript("OnMouseUp", letgo); stage:SetScript("OnHide", letgo)
+  stage:SetScript("OnMouseUp", function() letgo(); if P.click then P.click = nil; P.part = ALL; P:Draw() end end); stage:SetScript("OnHide", letgo)
   -- the boxes over the parts
   local function rect(r)          -- in the stage's own units, from its middle
     local a, b, w, h = r:GetRect(); if not a then return end
@@ -200,7 +276,7 @@ function E.Page(row)
     local function drag(self, fn) self:SetScript("OnUpdate", fn) end
     b:SetScript("OnMouseDown", function(_, btn)
       if btn == "RightButton" then mark(); put(P.kind, b.p.id, "x", nil); put(P.kind, b.p.id, "y", nil); put(P.kind, b.p.id, "s", nil); P.part = b.p.id; sync() return end
-      P.part = b.p.id; P:Side(); for _, q in ipairs(hits) do if q:IsShown() then q.Look(false) end end
+      P.part = b.p.id; if b.p.o.peek then P:Draw() else P:Side() end for _, q in ipairs(hits) do if q:IsShown() then q.Look(false) end end
       if b.p.o.noMove then return end
       local cx, cy = GetCursorPosition(); local s = stage:GetEffectiveScale(); local mx, my = rect(b.p.r); if not mx then return end
       local ox, oy, moved = get(P.kind, b.p.id, "x") or 0, get(P.kind, b.p.id, "y") or 0, false
@@ -224,7 +300,7 @@ function E.Page(row)
   function P:Hits()
     local o = obj(); if not o then return end
     local list = {}
-    for _, p in ipairs(o.parts or {}) do local v = p.r:IsVisible(); if v or get(P.kind, p.id, "hide") then local x2, y2, w, h = rect(p.r); if x2 then list[#list + 1] = { p, x2, y2, math.max(w, 10), math.max(h, 10) } end end end
+    for _, p in ipairs(o.parts or {}) do local v = p.r:IsVisible(); if v and not (p.o.peek and P.part ~= p.id) or get(P.kind, p.id, "hide") then local x2, y2, w, h = rect(p.r); if x2 then list[#list + 1] = { p, x2, y2, math.max(w, 10), math.max(h, 10) } end end end
     table.sort(list, function(a, b) return a[4] * a[5] > b[4] * b[5] end)          -- (small ones on top, so everything can be reached)
     for i, l in ipairs(list) do local b = hits[i] or hitbox(i); b.p = l[1]; b:SetFrameLevel(over:GetFrameLevel() + math.min(i, 60)); b:ClearAllPoints(); b:SetPoint("CENTER", stage, "CENTER", l[2], l[3]); b:SetSize(l[4], l[5]); b:Show(); b.Look(false) end
     for i = #list + 1, #hits do hits[i]:Hide() end
@@ -234,6 +310,7 @@ function E.Page(row)
     local k = P.kind
     for n, o in pairs(objs) do o:SetShown(n == k) end
     local o = objs[k]
+    E.owner = P.owner
     if not o then o = cfg.make(hold, k); o.edStage = true; objs[k] = o end
     local w, h = 200, 60; if cfg.size then w, h = cfg.size(k) end
     hold:SetSize(w, h); o:Show(); cfg.draw(o, k)
@@ -242,18 +319,33 @@ function E.Page(row)
   end
   -- the row of parts underneath
   local strip = CreateFrame("Frame", nil, row); strip:SetPoint("BOTTOMLEFT", 12, 4); strip:SetPoint("BOTTOMRIGHT", -SIDE - 18, 4); strip:SetHeight(26)
-  local pick = U.Choice(strip, 190, function() local o = {}; for _, p in ipairs(obj() and obj().parts or {}) do o[#o + 1] = { p.id, p.label .. (get(P.kind, p.id, "hide") and " (hidden)" or "") } end return o end, function() return P.part end, function(v) P.part = v; P:Hits(); P:Side() end); pick:SetPoint("LEFT")
-  local tip = U.Text(strip, 11, "soft"); tip:SetPoint("LEFT", pick, "RIGHT", 10, 0); tip:SetPoint("RIGHT"); tip:SetWordWrap(false); tip:SetText("Drag, pull the corner, right-click puts it back.")
-  -- the side: everything about the chosen part
-  local S = {}
-  local function lab(t, y) local l = U.Text(side, 12, "soft"); l:SetPoint("TOPLEFT", 0, y); l:SetText(t); return l end
-  S.t = U.Text(side, 15, "accent", true); S.t:SetPoint("TOPLEFT", 0, -4)
+  -- is this part switched on: by its own setting (o.on), and not hidden here
+  local function isOn(p) return not get(P.kind, p.id, "hide") and (not p.o.on or p.o.on.get(P.kind) and true or false) end
+  local pick = U.Choice(strip, 190, function() local o = { { ALL, "The whole thing" } }; for _, p in ipairs(obj() and obj().parts or {}) do o[#o + 1] = { p.id, p.label .. (isOn(p) and "" or " (off)") } end return o end, function() return P.part end, function(v) P.part = v; P:Draw() end); pick:SetPoint("LEFT")
+  local tip = U.Text(strip, 11, "soft"); tip:SetPoint("LEFT", pick, "RIGHT", 10, 0); tip:SetPoint("RIGHT"); tip:SetWordWrap(false); tip:SetText("Click a part, or the empty ground for the whole.")
+  -- the side: everything about the chosen part. Its own settings first, then its place and look
+  local S, IN = { was = {} }, SIDE - 16
+  S.t = U.Text(side, 15, "accent", true); S.t:SetPoint("TOPLEFT", 0, -4); S.t:SetPoint("RIGHT", -50, 0); S.t:SetWordWrap(false)
+  local function chosen() local o = obj(); return P.part ~= ALL and o and o.parts and o.parts[P.part] or nil end
   local function set(key, v) mark(); put(P.kind, P.part, key, v); sync() end
-  S.show = U.Check(side, function() return P.part and not get(P.kind, P.part, "hide") end, function(v) set("hide", not v and true or nil) end); S.show:SetPoint("TOPRIGHT", 0, -2)
-  S.place = CreateFrame("Frame", nil, side); S.place:SetPoint("TOPLEFT", 0, -30); S.place:SetSize(SIDE, 80)
+  S.show = U.Check(side, function() local p = chosen(); return p and isOn(p) or false end, function(v)
+    local p = chosen(); if not p then return end
+    local on = p.o.on
+    local path = on and on.path(P.kind)
+    if v then
+      if get(P.kind, P.part, "hide") then set("hide", nil) end
+      if on and not on.get(P.kind) then last[1] = nil; markSet({ true, path }); on.set(P.kind, true); if S.was[path] then A:Set(path, S.was[path]) end end
+    elseif on and not on.hides then last[1] = nil; markSet({ true, path }); local q = A:Get(path); S.was[path] = type(q) ~= "boolean" and q or nil; on.set(P.kind, false) else set("hide", true) end
+    sync()
+  end); S.show:SetPoint("TOPRIGHT", 0, -2); U.Hint(S.show, "Show this part", "Off: it is gone from the screen.")
+  S.w = U.Scroll(side); S.w:SetPoint("TOPLEFT", 0, -32); S.w:SetPoint("BOTTOMRIGHT", 0, 32); S.lines = E.Lines(S.w, SIDE, sync); S.lines.before = markSet; S.lines.fold = true
+  S.box = CreateFrame("Frame", nil, S.w.child); S.box:SetSize(IN, 10); S.lines.tail = S.box
+  local function lab(t) local l = U.Text(S.box, 12, "soft"); l:SetText(t); return l end
+  S.head = CreateFrame("Frame", nil, S.box); S.head:SetSize(IN, 30); local ht = U.Text(S.head, 13, "accent", true); ht:SetPoint("BOTTOMLEFT", 0, 5); ht:SetText("Place and look"); local hl = U.Flat(S.head, "line", 1); hl:SetPoint("BOTTOMLEFT"); hl:SetPoint("BOTTOMRIGHT"); hl:SetHeight(1)
+  S.place = CreateFrame("Frame", nil, S.box); S.place:SetSize(IN, 80)
   for i, n in ipairs(NINE) do
     local b = U.Button(S.place, "", 24, function()          -- puts it at that corner, side or the middle of the whole thing
-      local o = obj(); local p = o and o.parts[P.part]; if not p then return end
+      local o, p = obj(), chosen(); if not p then return end
       local px, py, w, h = rect(p.r); local fx, fy, fw, fh = rect(o); if not (px and fx) then return end
       local z = P.zoom * (o.edK or 1); mark()
       put(P.kind, P.part, "x", A.Round((get(P.kind, P.part, "x") or 0) + (fx + n[2] * (fw - w) / 2 - px) / z)); put(P.kind, P.part, "y", A.Round((get(P.kind, P.part, "y") or 0) + (fy + n[3] * (fh - h) / 2 - py) / z)); sync()
@@ -262,34 +354,51 @@ function E.Page(row)
   end
   for i, n in ipairs({ { "x", "Sideways" }, { "y", "Up and down" } }) do
     local l = U.Text(S.place, 12, "soft"); l:SetPoint("TOPLEFT", 92, -(i - 1) * 38); l:SetText(n[2])
-    local e = U.Edit(S.place, 62, "0", function(v) v = tonumber(v); if v and P.part then set(n[1], v ~= 0 and A.Clamp(A.Round(v), -600, 600) or nil) end end); e:SetPoint("TOPLEFT", 118, -14 - (i - 1) * 38); e:SetHeight(22); S[n[1]] = e
-    for j, d in ipairs({ -1, 1 }) do local b = U.Button(S.place, d < 0 and "-" or "+", 22, function() if P.part then set(n[1], (get(P.kind, P.part, n[1]) or 0) + d * (IsShiftKeyDown() and 10 or 1)) end end, 22); b:SetPoint("TOPLEFT", d < 0 and 92 or 184, -14 - (i - 1) * 38) end
+    local e = U.Edit(S.place, 62, "0", function(v) v = tonumber(v); if v and chosen() then set(n[1], v ~= 0 and A.Clamp(A.Round(v), -600, 600) or nil) end end); e:SetPoint("TOPLEFT", 118, -14 - (i - 1) * 38); e:SetHeight(22); S[n[1]] = e
+    for j, d in ipairs({ -1, 1 }) do local b = U.Button(S.place, d < 0 and "-" or "+", 22, function() if chosen() then set(n[1], (get(P.kind, P.part, n[1]) or 0) + d * (IsShiftKeyDown() and 10 or 1)) end end, 22); b:SetPoint("TOPLEFT", d < 0 and 92 or 184, -14 - (i - 1) * 38) end
   end
-  local function slide(key, lo, hi, st, def, show, y) local s = U.Slider(side, SIDE, lo, hi, st, function() return P.part and get(P.kind, P.part, key) or def end, function(v) if P.part then put(P.kind, P.part, key, v ~= def and v or nil); sync() end end, show); s:SetPoint("TOPLEFT", 0, y); s.slider:HookScript("OnMouseDown", mark); return s end
+  local function slide(key, lo, hi, st, def, show) local s = U.Slider(S.box, IN, lo, hi, st, function() return chosen() and get(P.kind, P.part, key) or def end, function(v) if chosen() then put(P.kind, P.part, key, v ~= def and v or nil); sync() end end, show); s.slider:HookScript("OnMouseDown", mark); return s end
   local pc = function(v) return ("%d%%"):format(v * 100 + 0.5) end
-  S.sl = lab("Size", -118); S.s = slide("s", 0.3, 4, 0.05, 1, pc, -134); lab("Strength", -160); S.o = slide("o", 0.05, 1, 0.05, 1, pc, -176)
-  lab("Shown", -204); S.when = U.Choice(side, 150, { { "always", "Always" }, { "fight", "Only in fights" }, { "calm", "Only outside fights" } }, function() return P.part and get(P.kind, P.part, "when") or "always" end, function(v) set("when", v ~= "always" and v or nil) end); S.when:SetPoint("TOPRIGHT", 0, -199)
-  S.cl = lab("Colour of the letters", -234); S.col = U.Swatch(side, function() return P.part and get(P.kind, P.part, "col") or "ffffff" end, function(v) if GetTime() - (P.inked or 0) > 1 then mark() end P.inked = GetTime(); put(P.kind, P.part, "col", v); sync() end); S.col:SetPoint("TOPRIGHT", 0, -230)
-  S.own = U.Button(side, "Its own", 62, function() set("col", nil) end, 22); S.own:SetPoint("RIGHT", S.col, "LEFT", -6, 0)
-  S.all = U.Button(side, "The same on all", 114, function() mark(); local v = A.db.ed[P.kind] and A.db.ed[P.kind][P.part]; for _, k in ipairs(cfg.kinds) do A.db.ed[k[1]] = A.db.ed[k[1]] or {}; A.db.ed[k[1]][P.part] = A.Copy(v) end sync() end, 24); S.all:SetPoint("TOPLEFT", 0, -262); S.all:SetShown(#cfg.kinds > 1)
-  S.back = U.Button(side, "Part as it came", 114, function() mark(); if A.db.ed[P.kind] then A.db.ed[P.kind][P.part] = nil end sync() end, 24); S.back:SetPoint("TOPRIGHT", 0, -262)
-  -- and the settings of the whole thing under it
-  S.w = U.Scroll(side); S.w:SetPoint("TOPLEFT", 0, -296); S.w:SetPoint("BOTTOMRIGHT", 0, 30); S.lines = E.Lines(S.w, SIDE, sync)
-  S.reset = U.Button(side, "Everything as it came", SIDE, function() mark(); A.db.ed[P.kind] = nil; sync() end, 24); S.reset:SetPoint("BOTTOMLEFT", 0, 2)
-  local function whole() if S.of ~= P.kind then S.of = P.kind; S.lines:Fill(P.kind, cfg.rows and cfg.rows(P.kind) or {}, A) else S.lines:Read() end end
+  S.sl = lab("Size"); S.s = slide("s", 0.3, 4, 0.05, 1, pc); S.ol = lab("Strength"); S.o = slide("o", 0.05, 1, 0.05, 1, pc)
+  local function pickOne(key, def, list) return U.Choice(S.box, 146, list, function() return chosen() and get(P.kind, P.part, key) or def end, function(v) if chosen() then set(key, v ~= def and v or nil) end end) end
+  S.wl = lab("Shown"); S.when = pickOne("when", "always", { { "always", "Always" }, { "fight", "Only in fights" }, { "calm", "Only outside fights" } })
+  S.fl = lab("Letters"); S.face = pickOne("face", "own", { { "own", "As it came" }, { "plain", "Plain" }, { "bold", "Bold" }, { "game", "The game's" } })
+  S.ll = lab("Dark edge"); S.line = pickOne("line", "own", { { "own", "As it came" }, { "none", "None" }, { "thin", "Thin" }, { "thick", "Thick" } })
+  S.cl = lab("Colour of the letters"); S.col = U.Swatch(S.box, function() return chosen() and get(P.kind, P.part, "col") or "ffffff" end, function(v) if GetTime() - (P.inked or 0) > 1 then mark() end P.inked = GetTime(); put(P.kind, P.part, "col", v); sync() end)
+  S.own = U.Button(S.box, "Its own", 62, function() set("col", nil) end, 22); S.own:SetPoint("RIGHT", S.col, "LEFT", -6, 0)
+  S.all = U.Button(S.box, "The same on all", 116, function() mark(); local v = A.db.ed[P.kind] and A.db.ed[P.kind][P.part]; for _, k in ipairs(cfg.kinds) do A.db.ed[k[1]] = A.db.ed[k[1]] or {}; A.db.ed[k[1]][P.part] = A.Copy(v) end sync() end, 24)
+  U.Hint(S.all, "The same on all", "Gives this part the same place and look everywhere: on " .. cfg.kinds[1][2] .. " and the others in the list above.")
+  S.back = U.Button(S.box, "Part as it came", 116, function() mark(); if A.db.ed[P.kind] then A.db.ed[P.kind][P.part] = nil end sync() end, 24)
+  local function box(p)          -- what this part has use for, under each other
+    local y = 0
+    local function row(on, h, ...) for i = 1, select("#", ...) do local w = select(i, ...); if w then w:SetShown(on and true or false) end end if on then y = y + h; return y - h end end
+    local function at(w, point, x, top) w:ClearAllPoints(); w:SetPoint(point, S.box, point, x, -top) end
+    local t = row(true, 38, S.head); at(S.head, "TOPLEFT", 0, t)
+    t = row(not p.o.noMove, 82, S.place); if t then at(S.place, "TOPLEFT", 0, t) end
+    for _, q in ipairs({ { not p.o.noSize, S.sl, S.s }, { true, S.ol, S.o } }) do t = row(q[1], 42, q[2], q[3]); if t then at(q[2], "TOPLEFT", 0, t); at(q[3], "TOPLEFT", 0, t + 16) end end
+    for _, q in ipairs({ { true, S.wl, S.when }, { p.o.text, S.fl, S.face }, { p.o.text, S.ll, S.line }, { p.o.text, S.cl, S.col } }) do t = row(q[1], 32, q[2], q[3]); if t then at(q[2], "TOPLEFT", 0, t + 8); at(q[3], "TOPRIGHT", 0, t + 2) end end
+    S.own:SetShown(p.o.text and get(P.kind, P.part, "col") ~= nil)
+    t = row(true, 34, S.back); at(S.back, "TOPRIGHT", 0, t + 6); S.all:SetShown(#cfg.kinds > 1); at(S.all, "TOPLEFT", 0, t + 6)
+    S.box:SetHeight(y)
+  end
+  S.reset = U.Button(side, "Everything as it came", SIDE, function() mark(); A.db.ed[P.kind] = nil; sync() end, 24); S.reset:SetPoint("BOTTOMLEFT", 0, 2); U.Hint(S.reset, "Everything as it came", "Puts the place and look of every part here back. The other settings stay.")
   function P:Side()
     local o = obj(); if not o then return end
-    if not (P.part and o.parts[P.part]) then P.part = o.parts[1] and o.parts[1].id end
-    local p = o.parts[P.part]; if not p then return end
-    S.t:SetText(p.label); S.show:Read(); S.s:Read(); S.o:Read(); S.when:Read(); S.col:Read(); pick:Read()
-    S.place:SetShown(not p.o.noMove); S.s:SetShown(not p.o.noSize); S.sl:SetShown(not p.o.noSize)
-    for _, k in ipairs({ "x", "y" }) do if not S[k].box:HasFocus() then S[k].box:SetText(tostring(get(P.kind, P.part, k) or 0)) end end
-    for _, w in ipairs({ S.cl, S.col }) do w:SetShown(p.o.text and true or false) end S.own:SetShown(p.o.text and get(P.kind, P.part, "col") ~= nil)
+    if P.part ~= ALL and not (o.parts and o.parts[P.part]) then P.part = ALL end
+    local p = chosen()
+    local name = "The whole thing"; if not p then for _, k in ipairs(cfg.kinds) do if k[1] == P.kind and #cfg.kinds > 1 then name = k[2] end end end
+    S.t:SetText(p and p.label or name); S.show:SetShown(p ~= nil); pick:Read()
+    if p then
+      S.show:Read(); box(p); for _, w in ipairs({ S.s, S.o, S.when, S.face, S.line, S.col }) do w:Read() end
+      for _, k in ipairs({ "x", "y" }) do if not S[k].box:HasFocus() then S[k].box:SetText(tostring(get(P.kind, P.part, k) or 0)) end end
+    end
     P.gridB:Mark(A.sv.global.edGrid ~= false); P.undoB:SetAlpha(#undo > 0 and 1 or 0.4)
-    whole()
+    S.lines.tailOn = p ~= nil
+    local key = P.kind .. "/" .. P.part
+    if S.of ~= key then S.of = key; S.w:SetVerticalScroll(0); S.lines:Fill(key, S.lines.made[key] and {} or E.RowsFor(P.kind, P.part), A) else S.lines:Read() end
   end
   function P:Read() if many then many:Read() end for _, b in ipairs(chips) do b:Mark(b.k == P.kind) end if row:IsVisible() then P:Draw() end end
-  function P:Height() return H end
+  function P:Height() local h = high(); if h ~= H then H = h; row:SetHeight(H); P.fitNow = true; C_Timer.After(0, function() if row:IsVisible() then P:Draw() end end) end return H end
   P.obj, P.hits, P.S, P.stage = obj, hits, S, stage
   row:SetHeight(H)
   return P
