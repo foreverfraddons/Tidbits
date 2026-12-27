@@ -74,6 +74,7 @@ local function newCell(bar)
   x.fill = U.Flat(x, "accent", 0.25, "BORDER"); x.fill:SetPoint("TOPLEFT", 1, -1); x.fill:SetPoint("BOTTOMLEFT", 1, 1)
   x.icon = x:CreateTexture(nil, "ARTWORK"); x.icon:SetSize(14, 14); x.icon:SetPoint("LEFT", 6, 0)
   x.small = U.Text(x, 9, "soft"); x.text = U.NameText(x, 13)
+  A:Part(x, "icon", "Icon", x.icon); A:Part(x, "small", "Small word", x.small, { text = true }); A:Part(x, "text", "What it says", x.text, { text = true })
   x:RegisterForClicks("AnyUp")
   x:SetScript("OnEnter", function() if not x.example then openCard(x) end end)
   x:SetScript("OnLeave", closeCard)
@@ -118,7 +119,7 @@ local function arrange(bar, c)
         if not x then x = newCell(bar); bar.cells[n] = x end
         if x.block ~= B.by[id] then x.last, x.old = nil, nil end
         x.block, x.example = B.by[id], bar.example
-        fillCell(x, c)
+        fillCell(x, c); A:Fit(x, "block")
         local show = not quiet or x.state ~= nil
         x:SetShown(show)
         x:SetSize(up and math.max(c.h, 10) or x.want, up and 24 or (c.look == "islands" and c.h - 2 or c.h))
@@ -378,5 +379,7 @@ local function preview(box)
     shape(bar, c); arrange(bar, c)
   end
 end
-A:Setup({ name = "Tidbits", slug = "tidbits", rev = 1, version = "0.1.0", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
+local editor = { kinds = { { "block", "A block" } }, make = function(h) local x = newCell(h); x.example = true; x:SetPoint("CENTER"); return x end, size = function() local _, c = now(); return 120, c.h end,
+  draw = function(x) local _, c = now(); x.block = B.by.gold or B.by.time or select(2, next(B.by)); fillCell(x, c); x:SetSize(x.want or 100, c.h); A:Fit(x, "block") end }
+A:Setup({ editor = editor, name = "Tidbits", slug = "tidbits", rev = 2, version = "0.2.0", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
   start = function() B.Login(); B.Feeds() end })

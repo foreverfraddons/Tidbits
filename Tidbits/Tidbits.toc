@@ -2,15 +2,17 @@
 ## Title: |cffe0a87fTidbits|r
 ## Notes: Slim bars with the bits you want to know: gold, bags, gear, experience, friends, mail, the clock and more. Put them on any edge or anywhere.
 ## Author: Fatedfr
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: TidbitsDB
 ## IconTexture: Interface\AddOns\Tidbits\Media\icon
 ## OptionalDeps: CommandCenter
 ## X-License: All rights reserved
+## Group: TheCollective
 
 Kit\Core.lua
 Kit\Widgets.lua
 Kit\Arrange.lua
+Kit\Editor.lua
 Kit\Window.lua
 Blocks.lua
 Main.lua

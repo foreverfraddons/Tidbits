@@ -103,6 +103,8 @@ local function looksPage()
       return r
     end }
   end
+  rows[#rows + 1] = { "slider", "round", "Roundness of every corner", 0, 12, 1, function(v) return v == 0 and "Square" or tostring(v) end, hint = "In every look: bars, icons, boxes and buttons.", show = function() return A.hub.round == nil end }
+  rows[#rows + 1] = { "text", "The roundness is set for all addons at once, in CollectiveUI.", show = function() return A.hub.round ~= nil end }
   rows[#rows + 1] = { "head", "Your own layouts" }
   rows[#rows + 1] = { "edit", function(v) if A:KeepLayout(v) then A:Print("kept as " .. v .. ".") else A:Print("that name can't be used.") end end, "Keep how it is now as", "A name, then Enter" }
   rows[#rows + 1] = { "custom", 40, function(row)
@@ -188,11 +190,11 @@ function A.Page.Build(parent, o)
   local list = {}
   for i, pg in ipairs(cfg.pages or {}) do
     if i == 1 and not cfg.bare then          -- (says so when another addon does this job)
-      pg = { name = pg.name, unpack(pg) }
+      pg = { name = pg.name, noPreview = pg.noPreview, unpack(pg) }
       table.insert(pg, 1, { "toggle", "anyway", "Use " .. cfg.name .. " all the same", show = function() return A:Rival() ~= nil end })
       table.insert(pg, 1, { "text", function() local r = A:Rival(); return A.held and "|cfff0c060Resting: " .. r .. " does this job now.|r Switch it off there, or use both." or "|cfff0c060Both " .. tostring(r) .. " and " .. cfg.name .. " are at work.|r Switch one of them off if you see things twice." end, show = function() return A:Rival() ~= nil end })
     end
-    list[#list + 1] = { pg.name, pg }
+    list[#list + 1] = { pg.name, pg, pg.noPreview }
   end
   if not cfg.bare then list[#list + 1] = { "Looks", looksPage() }; list[#list + 1] = { "Profiles", profilesPage() } end
 
@@ -221,9 +223,10 @@ function A.Page.Build(parent, o)
     P.now = i
     for n, b in ipairs(P.tabs) do b:Mark(n == i) end
     for n, pg in pairs(P.pages) do pg:SetShown(n == i) end
+    if show then show:SetShown(not list[i][3]) end          -- (the editor has the whole place to itself)
     if not P.pages[i] then
       local s = U.Scroll(parent)
-      s:SetPoint("TOPLEFT", 0, -under); s:SetPoint("BOTTOMRIGHT", 0, 8)
+      s:SetPoint("TOPLEFT", 0, -(list[i][3] and 42 or under)); s:SetPoint("BOTTOMRIGHT", 0, 8)
       s.rows = {}
       P.pages[i] = s
       s.child:SetWidth(math.max((parent:GetWidth() or 640) - 12, 100))

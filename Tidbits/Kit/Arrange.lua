@@ -236,6 +236,7 @@ function A:PickBox(p)
   end
   hub.picked = p
   A:Fire("PICKED", p)
+  if p then p.addon:PiecePanel(p) end
   if hub.onPick then A.Try(hub.onPick, p) end
 end
 local function bar()
@@ -251,6 +252,20 @@ local function bar()
     else hub.tying = p; A:Print("now click the piece that " .. p.label .. " should follow.") end
   end)
   tie:SetPoint("RIGHT", done, "LEFT", -6, 0)
+end
+-- alone (without CollectiveUI): what the chosen piece offers, at the right edge
+local panel
+function A:PiecePanel(p)
+  if panel then panel:Hide() end
+  if not p or not A.arranging or hub.endArrange then return end
+  local list, a = A.E.PanelOf(p)
+  if not list then return end
+  if not panel then
+    panel = U.Panel(UIParent, "bg", "accent"); panel:SetFrameStrata("TOOLTIP"); panel:SetWidth(270); panel:SetPoint("RIGHT", -20, 0); panel:EnableMouse(true)
+    panel.t = U.Text(panel, 14, "accent", true); panel.t:SetPoint("TOPLEFT", 12, -12); panel.t:SetPoint("RIGHT", -12, 0); panel.t:SetWordWrap(false)
+    panel.s = U.Scroll(panel); panel.s:SetPoint("TOPLEFT", 12, -38); panel.s:SetPoint("BOTTOMRIGHT", -8, 10); panel.l = A.E.Lines(panel.s, 246, function() C_Timer.After(0.05, function() A:FitBoxes() end) end)
+  end
+  panel.t:SetText(p.label); panel:SetHeight(440); panel:Show(); panel.l:Fill(p.id, list, a); panel:SetHeight(math.min(520, panel.l.h + 56))
 end
 function A:Arrange(on, quiet)
   if on and InCombatLockdown() then A:Print("not during a fight."); return false end
@@ -270,7 +285,7 @@ function A:Arrange(on, quiet)
       p.box:Hide()
     end
   end
-  if on then hub.picked = nil else hub.tying = nil; guides() end
+  if on then hub.picked = nil else hub.tying = nil; guides(); A:PiecePanel() end
   if not quiet then
     if on and not A.arrangeBar then bar() end
     if A.arrangeBar then A.arrangeBar:SetShown(on) end

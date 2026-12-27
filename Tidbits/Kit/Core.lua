@@ -172,6 +172,10 @@ A.limits, A.allowed, A.colours = {}, {}, {}
 -- places on the screen that make no sense are dropped, whoever wrote them
 local function fine(n) return type(n) == "number" and n == n and math.abs(n) <= 5000 end
 local function tidy(p)
+  if type(p.ed) == "table" then for k, t in pairs(p.ed) do if type(t) ~= "table" then p.ed[k] = nil else for id, v in pairs(t) do if type(v) ~= "table" then t[id] = nil else
+    local function n(key, lo, hi) local q = v[key]; if q ~= nil then v[key] = type(q) == "number" and q == q and A.Clamp(q, lo, hi) or nil end end
+    n("x", -600, 600); n("y", -400, 400); n("s", 0.3, 4); n("o", 0.05, 1); v.hide = v.hide == true or nil; if v.when ~= "fight" and v.when ~= "calm" then v.when = nil end if type(v.col) ~= "string" or not v.col:match("^%x%x%x%x%x%x$") then v.col = nil end
+  end end end end end
   for k, at in pairs(p.pos) do if type(at) ~= "table" or not fine(at[1]) or not fine(at[2]) then p.pos[k] = nil end end
   for k, t in pairs(p.ties) do if type(t) ~= "table" or type(t.to) ~= "string" or not fine(t.x) or not fine(t.y) then p.ties[k] = nil end end
 end
@@ -225,6 +229,7 @@ function A:KeepLayout(name)
   local values = {}
   for path in pairs(A.lookKeys) do values[path] = A.Copy(A:Get(path)) end
   values.ties = values.pos and A.Copy(A.db.ties) or nil
+  values.round, values.ed = A.db.round, A.Copy(A.db.ed)          -- (your own layouts keep the roundness and what you changed in the editor)
   A.sv.layouts[name] = values
   A.db.look = name
   A:Changed("look")
@@ -469,9 +474,12 @@ function A:Setup(cfg)
   A.cfg = cfg
   cfg.open = cfg.open or {}
   cfg.open.pos, cfg.open.ties = true, true
+  if cfg.editor then cfg.open.ed = true; cfg.defaults.ed = cfg.defaults.ed or {}; table.insert(cfg.pages, 1, { name = "Editor", noPreview = true, { "custom", 452, function(row) return A.E.Page(row) end } }) end
   cfg.looks = cfg.looks or {}
   cfg.defaults.on = cfg.defaults.on ~= false
   cfg.defaults.anyway = false
+  if cfg.defaults.round == nil then cfg.defaults.round = 5 end
+  A.limits.round = { 0, 12 }
   cfg.defaults.look = cfg.defaults.look or (cfg.looks[1] and cfg.looks[1].id) or "custom"
   cfg.defaults.pos, cfg.defaults.ties = cfg.defaults.pos or {}, cfg.defaults.ties or {}
   for _, l in ipairs(cfg.looks) do for path in pairs(l.values) do A.lookKeys[path] = true end end

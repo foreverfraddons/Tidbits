@@ -25,6 +25,7 @@ function U.Wear(r, key, alpha, kind)
   if w then w[1], w[2], w[3] = key, alpha or 1, kind or w[3] else worn[r] = { key, alpha or 1, kind } end
   paint(r)
 end
+function U.Repaint(r) if not worn[r] then return false end paint(r) return true end
 function U.Palette(p)
   for k, v in pairs(U.BASE) do U.c[k] = p and type(p[k]) == "string" and p[k]:match("^%x%x%x%x%x%x$") or v end
   for r in pairs(worn) do paint(r) end
@@ -59,11 +60,59 @@ function U.Flat(parent, key, alpha, layer)
   U.Wear(t, key, alpha, "flat")
   return t
 end
+-- ---------------------------------------------------------------- roundness: one number (0 to 12) for everything this addon draws
+-- or for all our addons at once, when The Collective says so (hub.round)
+local shaped, clips, hosts, fresh = setmetatable({}, { __mode = "k" }), {}, {}, nil
+function U.Roundness() local r = tonumber(A.hub.round) or A.db and tonumber(A.db.round) or 5; return A.Clamp(math.floor(r + 0.5), 0, 12) end
+local function plainSize(o) local w, h = o:GetSize(); return A.Plain(w, 0) or 0, A.Plain(h, 0) or 0 end
+local function shape(t)
+  local w, h = plainSize(t); local r, m = U.Roundness(), math.min(w, h)
+  if m > 0 then r = math.min(r, math.max(0, math.floor(m / 2) - 1)) end          -- (never rounder than it is tall)
+  local s = shaped[t]; local file = s .. r
+  if t.roundIs == file then return end
+  t.roundIs = file; t:SetTexture(M .. file); local g = math.min(r + 3, 15); if t.SetTextureSliceMargins then t:SetTextureSliceMargins(g, g, g, g) end
+end
+-- cuts the corners off a picture or a bar. host: whose corners (itself, its bar, or a frame round several of them); size: when it is known beforehand
+local function clip(c)
+  local w, h = plainSize(c.host); if c.size then w, h = c.size, c.size end
+  local m, r = math.min(w, h), U.Roundness()
+  if m <= 0 then return end
+  local k = r > 0 and not c.off and A.Clamp(math.floor(r / (m / 2) * 8 + 0.5), 1, 8) or 0
+  local tall = h > w
+  if c.k == k and c.m == m and c.tall == tall then return end
+  c.k, c.m, c.tall = k, m, tall
+  if k == 0 then if c.on then c.on = nil; c.t:RemoveMaskTexture(c.a); c.t:RemoveMaskTexture(c.b) end return end
+  if not c.a then local p = c.t:GetParent(); c.a, c.b = p:CreateMaskTexture(), p:CreateMaskTexture() end
+  c.a:SetTexture(M .. (tall and "cT" or "cL") .. k, "CLAMPTOWHITE", "CLAMPTOWHITE"); c.b:SetTexture(M .. (tall and "cB" or "cR") .. k, "CLAMPTOWHITE", "CLAMPTOWHITE")
+  c.a:ClearAllPoints(); c.b:ClearAllPoints(); c.a:SetPoint("TOPLEFT", c.host); c.b:SetPoint("BOTTOMRIGHT", c.host)
+  if tall then c.a:SetPoint("TOPRIGHT", c.host); c.b:SetPoint("BOTTOMLEFT", c.host); c.a:SetHeight(m); c.b:SetHeight(m) else c.a:SetPoint("BOTTOMLEFT", c.host); c.b:SetPoint("TOPRIGHT", c.host); c.a:SetWidth(m); c.b:SetWidth(m) end
+  if not c.on then c.on = true; c.t:AddMaskTexture(c.a); c.t:AddMaskTexture(c.b) end
+end
+local function soon() if fresh then return end fresh = true; C_Timer.After(0, function() fresh = nil; U.Reround() end) end
+function U.Reround() for t in pairs(shaped) do A.Try(shape, t) end for _, c in pairs(clips) do A.Try(clip, c) end for _, fn in ipairs(U.onRound) do A.Try(fn) end end
+U.onRound = {}
+A:Listen("SETTING", function(p) if p == "round" then soon() end end)
+for _, m in ipairs({ "PROFILE", "LOOK", "REFRESHED" }) do A:Listen(m, soon) end
+function U.Shape(t, kind) shaped[t] = kind; if kind then shape(t); soon() end return t end
+function U.Clip(t, host, size)
+  host = host or t
+  local c = clips[t]
+  if not c then c = { t = t }; clips[t] = c end
+  if c.host ~= host then
+    c.host = host; c.k = nil
+    if host.HookScript and host:GetObjectType() ~= "Texture" and not hosts[host] then hosts[host] = {}; host:HookScript("OnSizeChanged", function(h) for q in pairs(hosts[h]) do A.Try(clip, q) end end) end          -- (noted here, never on the frame: it can be one of the game's)
+    if hosts[host] then hosts[host][c] = true end
+  end
+  c.size = size; A.Try(clip, c); soon()
+  return t
+end
+function U.NoClip(t, off) local c = clips[t]; if c then c.off = off and true or nil; c.k = nil; A.Try(clip, c) end end
+-- the dark sweep of a cooldown gets the same corners
+function U.Sweep(cd, size) local function go() local r = U.Roundness(); local s = size or A.Plain((cd:GetWidth())) or 0; if s <= 0 then s = 32 end local k = r > 0 and A.Clamp(math.floor(r / (s / 2) * 8 + 0.5), 1, 8) or 0; cd:SetSwipeTexture(k > 0 and M .. "q" .. k or "Interface\\Buttons\\WHITE8X8", 0, 0, 0, 0.72) end go(); table.insert(U.onRound, go) end
 -- a rounded shape that keeps its corners at any size
 function U.Round(parent, key, alpha, layer, file)
   local t = parent:CreateTexture(nil, layer or "BACKGROUND")
-  t:SetTexture(M .. (file or "round"))
-  if t.SetTextureSliceMargins then t:SetTextureSliceMargins(6, 6, 6, 6) end
+  U.Shape(t, file == "edge" and "e" or "r")
   U.Wear(t, key, alpha, "tint")
   return t
 end
@@ -89,7 +138,7 @@ function U.Icon(parent, size)
   local t = parent:CreateTexture(nil, "ARTWORK")
   t:SetSize(size, size)
   t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  return t
+  return U.Clip(t)
 end
 
 -- ---------------------------------------------------------------- hints
@@ -319,15 +368,25 @@ function U.Bar(parent, key, alpha)
   b:SetValue(1)
   b.back = U.Flat(b, "foot", alpha or 0.7)
   b.back:SetAllPoints()
+  -- its corners: its own, or those of the frame it is a part of
+  function b:Within(host) U.Clip(b.back, host or b); U.Clip(b:GetStatusBarTexture(), host or b) return b end
+  function b:Square(off) U.NoClip(b.back, off); U.NoClip(b:GetStatusBarTexture(), off) end
+  b:Within()
   function b:Tint(k) local r, g, bl = hex(U.c[k] or k); b:SetStatusBarColor(r, g, bl) end
   b:Tint(key or "accent")
   return b
 end
 -- a thin dark line round something on the game world
-function U.Edge(f, key, size, alpha)
+function U.Edge(f, key, size, alpha, square)
   local e = {}
-  for i = 1, 4 do e[i] = U.Flat(f, key or "foot", alpha or 1, "BORDER") end
   size = size or 1
+  if not square then          -- (one drawing with round corners)
+    local t = f:CreateTexture(nil, "BORDER"); U.Shape(t, size >= 2 and "f" or "e"); U.Wear(t, key or "foot", alpha or 1, "tint"); t:SetPoint("TOPLEFT", -size, size); t:SetPoint("BOTTOMRIGHT", size, -size); e.t = t
+    function e:Key(k, a) U.Wear(t, k, a or 1) end
+    function e:SetShown(v) t:SetShown(v and true or false) end
+    return e
+  end
+  for i = 1, 4 do e[i] = U.Flat(f, key or "foot", alpha or 1, "BORDER") end
   e[1]:SetPoint("BOTTOMLEFT", f, "TOPLEFT", -size, 0); e[1]:SetPoint("TOPRIGHT", f, "TOPRIGHT", size, size)
   e[2]:SetPoint("TOPLEFT", f, "BOTTOMLEFT", -size, 0); e[2]:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", size, -size)
   e[3]:SetPoint("TOPRIGHT", f, "TOPLEFT", 0, 0); e[3]:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", -size, 0)
