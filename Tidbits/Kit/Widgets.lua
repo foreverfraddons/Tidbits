@@ -25,6 +25,7 @@ function U.Wear(r, key, alpha, kind)
   if w then w[1], w[2], w[3] = key, alpha or 1, kind or w[3] else worn[r] = { key, alpha or 1, kind } end
   paint(r)
 end
+function U.Worn(r) local w = worn[r]; if w then return w[1], w[2], w[3] end end
 function U.Repaint(r) if not worn[r] then return false end paint(r) return true end
 function U.Palette(p)
   for k, v in pairs(U.BASE) do U.c[k] = p and type(p[k]) == "string" and p[k]:match("^%x%x%x%x%x%x$") or v end
@@ -63,14 +64,20 @@ end
 -- ---------------------------------------------------------------- roundness: one number (0 to 12) for everything this addon draws
 -- or for all our addons at once, when The Collective says so (hub.round)
 local shaped, clips, hosts, fresh = setmetatable({}, { __mode = "k" }), {}, {}, nil
+-- a bar can have its own roundness (eighths: 8 = half a circle at its ends) and a line that follows it
+local own, lines, round = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })          -- (round[bar] = the lines round it)
+local MOST, BIG = 30, { 12, 14, 16, 18, 20, 22, 26, 30 }          -- (the roundest corner there is a line for, and the ones past 12)
+local extra = setmetatable({}, { __mode = "k" })          -- (a second and third line further out)
 function U.Roundness() local r = tonumber(A.hub.round) or A.db and tonumber(A.db.round) or 5; return A.Clamp(math.floor(r + 0.5), 0, 12) end
 local function plainSize(o) local w, h = o:GetSize(); return A.Plain(w, 0) or 0, A.Plain(h, 0) or 0 end
 local function shape(t)
   local w, h = plainSize(t); local r, m = U.Roundness(), math.min(w, h)
   if m > 0 then r = math.min(r, math.max(0, math.floor(m / 2) - 1)) end          -- (never rounder than it is tall)
-  local s = shaped[t]; local file = s .. r
+  local s = shaped[t]; local big
+  local l = lines[t]; if l and own[l] then local a, b = plainSize(l); r = own[l] == 0 and 0 or math.min(MOST, math.floor(own[l] * math.min(a, b) / 16 + 1.5)); r = r + (extra[t] or 0); if r > 12 then for _, q in ipairs(BIG) do if math.abs(q - r) < math.abs((big or 99) - r) then big = q end end r, big = big, nil end end
+  local file = s .. r
   if t.roundIs == file then return end
-  t.roundIs = file; t:SetTexture(M .. file); local g = math.min(r + 3, 15); if t.SetTextureSliceMargins then t:SetTextureSliceMargins(g, g, g, g) end
+  t.roundIs = file; t:SetTexture((r > 12 and A.MEDIA .. "Bars\\" or M) .. file); local g = r > 12 and r + 1 or math.min(r + 3, 15); if t.SetTextureSliceMargins then t:SetTextureSliceMargins(g, g, g, g) end
 end
 -- cuts the corners off a picture or a bar. host: whose corners (itself, its bar, or a frame round several of them); size: when it is known beforehand
 local function clip(c)
@@ -78,6 +85,7 @@ local function clip(c)
   local m, r = math.min(w, h), U.Roundness()
   if m <= 0 then return end
   local k = r > 0 and not c.off and A.Clamp(math.floor(r / (m / 2) * 8 + 0.5), 1, 8) or 0
+  if own[c.host] and not c.off then k = math.min(own[c.host], math.max(1, math.floor(MOST * 16 / m))) end
   local tall = h > w
   if c.k == k and c.m == m and c.tall == tall then return end
   c.k, c.m, c.tall = k, m, tall
@@ -100,11 +108,17 @@ function U.Clip(t, host, size)
   if not c then c = { t = t }; clips[t] = c end
   if c.host ~= host then
     c.host = host; c.k = nil
-    if host.HookScript and host:GetObjectType() ~= "Texture" and not hosts[host] then hosts[host] = {}; host:HookScript("OnSizeChanged", function(h) for q in pairs(hosts[h]) do A.Try(clip, q) end end) end          -- (noted here, never on the frame: it can be one of the game's)
+    if host.HookScript and host:GetObjectType() ~= "Texture" and not hosts[host] then hosts[host] = {}; host:HookScript("OnSizeChanged", function(h) for q in pairs(hosts[h]) do A.Try(clip, q) end for t in pairs(round[h] or {}) do A.Try(shape, t) end end) end          -- (noted here, never on the frame: it can be one of the game's)
     if hosts[host] then hosts[host][c] = true end
   end
   c.size = size; A.Try(clip, c); soon()
   return t
+end
+function U.OwnRound(host, eighths)
+  if own[host] == eighths then return end
+  own[host] = eighths
+  for q in pairs(hosts[host] or {}) do A.Try(clip, q) end
+  for t in pairs(round[host] or {}) do A.Try(shape, t) end
 end
 function U.NoClip(t, off) local c = clips[t]; if c then c.off = off and true or nil; c.k = nil; A.Try(clip, c) end end
 -- the dark sweep of a cooldown gets the same corners
@@ -243,7 +257,10 @@ function U.Menu(owner, items, chosen, pick)
   if menu:IsShown() and menu.owner == owner then menu:Hide(); return end
   menu.owner = owner
   local w = math.max(owner:GetWidth(), 140)
-  for i, it in ipairs(items) do
+  local MAX = 16; local show, from = math.min(#items, MAX), 0          -- (a long list turns with the mouse wheel)
+  for i, it in ipairs(items) do if it[1] == chosen then from = A.Clamp(i - math.floor(MAX / 2), 0, #items - show) end end
+  local function fill() for i = 1, show do
+    local it = items[i + from]
     local r = menu.rows[i]
     if not r then
       r = CreateFrame("Button", nil, menu)
@@ -262,14 +279,20 @@ function U.Menu(owner, items, chosen, pick)
     r:ClearAllPoints()
     r:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 24)
     r:SetPoint("RIGHT", -4, 0)
+    local x = it[3]
+    if x and x.tex or r.pic then r.pic = r.pic or r:CreateTexture(nil, "BORDER"); r.pic:SetPoint("TOPLEFT", 2, -2); r.pic:SetPoint("BOTTOMRIGHT", -2, 2); r.pic:SetShown(x and x.tex and true or false); if x and x.tex then r.pic:SetTexture(x.tex); r.pic:SetVertexColor(0.42, 0.5, 0.42) end end
+    if not (x and x.font and r.text:SetFont(x.font, 13, "")) then if not r.text:SetFont(U.FONT, 13, "") then r.text:SetFont(STANDARD_TEXT_FONT, 13, "") end end
     r:Show()
     w = math.max(w, (r.text:GetStringWidth() or 0) + 28)
-  end
-  for i = #items + 1, #menu.rows do menu.rows[i]:Hide() end
-  menu:SetSize(w, #items * 24 + 8)
+  end end
+  fill()
+  for i = show + 1, #menu.rows do menu.rows[i]:Hide() end
+  menu.more = menu.more or U.Text(menu, 11, "soft"); menu.more:ClearAllPoints(); menu.more:SetPoint("BOTTOM", 0, 5); menu.more:SetText("Turn the wheel for more"); menu.more:SetShown(#items > show)
+  menu:EnableMouseWheel(#items > show); menu:SetScript("OnMouseWheel", function(_, d) from = A.Clamp(from - d * 3, 0, #items - show); fill() end)
+  menu:SetSize(w, show * 24 + (#items > show and 26 or 8))
   menu:ClearAllPoints()
   local bottom = owner:GetBottom() or 400
-  if bottom - #items * 24 - 12 < 0 then menu:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", 0, 2) else menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2) end
+  if bottom - show * 24 - 30 < 0 then menu:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", 0, 2) else menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2) end
   menu:Show()
 end
 function U.MenuOpen() return menu ~= nil and menu:IsShown() end
@@ -361,15 +384,44 @@ function U.Scroll(parent)
   return s
 end
 -- a bar with its own background; takes hidden numbers as well
+-- samples to choose from, three in a row. what: "tex" or "font"; items: { value, name, font file }
+function U.Tiles(parent, w, items, what, get, set)
+  local f = CreateFrame("Frame", nil, parent); f.b = {}
+  local cols = what == "font" and 2 or 3; local tw = math.floor((w - (cols - 1) * 5) / cols); local th = what == "font" and 30 or 34
+  f:SetSize(w, math.ceil(#items / cols) * (th + 5) - 5)
+  for i, it in ipairs(items) do
+    local b = CreateFrame("Button", nil, f); f.b[i] = b; b.v = it[1]; b:SetSize(tw, th); b:SetPoint("TOPLEFT", (i - 1) % cols * (tw + 5), -math.floor((i - 1) / cols) * (th + 5))
+    b.bg = U.Round(b, "bg"); b.bg:SetAllPoints(); b.edge = U.Edge(b, "line", 1)
+    if what == "tex" then
+      b.pic = b:CreateTexture(nil, "ARTWORK"); b.pic:SetTexture(U.BarFile(it[1])); b.pic:SetVertexColor(hex("4fb85a")); b.pic:SetPoint("TOPLEFT", 3, -3); b.pic:SetPoint("BOTTOMRIGHT", -3, 15)
+      b.t = U.Text(b, 10, "soft"); b.t:SetPoint("BOTTOM", 0, 2)
+    else b.t = U.Text(b, 13); if not b.t:SetFont(it[3], 13, "") then b.t:SetFont(STANDARD_TEXT_FONT, 13, "") end b.t:SetPoint("CENTER") end
+    b.t:SetText(it[2])
+    b:SetScript("OnEnter", function() if get() ~= b.v then b.edge:Key("accent") end end); b:SetScript("OnLeave", function() f:Read() end)
+    b:SetScript("OnClick", function() set(get() == b.v and "own" or b.v) end); U.Hint(b, it[2], "Click it again and it is as it came.")
+  end
+  function f:Read() local v = get(); for _, b in ipairs(f.b) do b.edge:Key(b.v == v and "gold" or "line"); U.Wear(b.t, b.v == v and "gold" or what == "tex" and "soft" or "text") end end
+  return f
+end
+-- a colour that can also be "as it came" or the colour of the class. get() -> nil, "class" or a hex
+function U.Ink(parent, get, set, class)
+  local f = CreateFrame("Frame", nil, parent); f:SetSize(class and 148 or 100, 22)
+  local last = 0
+  f.s = U.Swatch(f, function() local v = get(); return v and v ~= "class" and v or "8a8a8a" end, function(v) set(v) end); f.s:SetPoint("RIGHT")
+  if class then f.c = U.Button(f, "Class", 48, function() set("class") end, 22); f.c:SetPoint("RIGHT", f.s, "LEFT", -3, 0) end
+  f.o = U.Button(f, "Own", 44, function() set(nil) end, 22); f.o:SetPoint("RIGHT", f.c or f.s, "LEFT", -3, 0); U.Hint(f.o, "Own", "The colour it came with."); if f.c then U.Hint(f.c, "Class", "The colour of the class.") end
+  function f:Read() local v = get(); f.s:Read(); f.o:Mark(v == nil); if f.c then f.c:Mark(v == "class") end end
+  return f
+end
 function U.Bar(parent, key, alpha)
   local b = CreateFrame("StatusBar", nil, parent)
   b:SetStatusBarTexture(M .. "bar")
   b:SetMinMaxValues(0, 1)
   b:SetValue(1)
-  b.back = U.Flat(b, "foot", alpha or 0.7)
+  b.back = U.Flat(b, "foot", alpha or 0.7); b.backAlpha = alpha or 0.7
   b.back:SetAllPoints()
   -- its corners: its own, or those of the frame it is a part of
-  function b:Within(host) U.Clip(b.back, host or b); U.Clip(b:GetStatusBarTexture(), host or b) return b end
+  function b:Within(host) b.inside = host; U.Clip(b.back, host or b); U.Clip(b:GetStatusBarTexture(), host or b) return b end
   function b:Square(off) U.NoClip(b.back, off); U.NoClip(b:GetStatusBarTexture(), off) end
   b:Within()
   function b:Tint(k) local r, g, bl = hex(U.c[k] or k); b:SetStatusBarColor(r, g, bl) end
@@ -377,13 +429,75 @@ function U.Bar(parent, key, alpha)
   return b
 end
 -- a thin dark line round something on the game world
+-- ---------------------------------------------------------------- what a bar can look like: textures of ours, and those other addons share
+U.TEXTURES = { { "flat", "Flat" }, { "smooth", "Smooth" }, { "glass", "Glass" }, { "shine", "Shine" }, { "lit", "Edge light" }, { "brushed", "Brushed" }, { "grain", "Grain" }, { "stripes", "Stripes" }, { "blocks", "Blocks" } }
+U.FONTS = { { "plain", "Overpass", U.FONT }, { "bold", "Overpass bold", U.BOLD }, { "game", "The game's", STANDARD_TEXT_FONT }, { "narrow", "Narrow", "Fonts\\ARIALN.TTF" } }
+local function shared() local L = rawget(_G, "LibStub"); if not L then return end local ok, m = pcall(L, "LibSharedMedia-3.0", true); return ok and m or nil end
+-- kind: "statusbar" or "font". The names other addons brought, as lines for a menu
+function U.Shared(kind) local m, o = shared(), {}; if m then for _, n in ipairs(m:List(kind) or {}) do o[#o + 1] = { "sm:" .. n, n, kind == "font" and { font = m:Fetch(kind, n, true) } or { tex = m:Fetch(kind, n, true) } } end end return o end
+local function find(kind, v) local n = type(v) == "string" and v:match("^sm:(.+)$"); if not n then return end local m = shared(); return m and m:Fetch(kind, n, true) or nil end
+function U.BarFile(v)
+  if v == nil or v == "smooth" then return M .. "bar" end if v == "flat" then return "Interface\\Buttons\\WHITE8X8" end
+  for _, x in ipairs(U.TEXTURES) do if x[1] == v then return A.MEDIA .. "Bars\\" .. v end end
+  return find("statusbar", v) or M .. "bar"
+end
+function U.FontFile(v) for _, x in ipairs(U.FONTS) do if x[1] == v then return x[3] end end return find("font", v) end
+U.WAYS = { right = { "HORIZONTAL", false }, left = { "HORIZONTAL", true }, up = { "VERTICAL", false }, down = { "VERTICAL", true } }
+-- v: tex, rnd (0 to 8), edge (0 to 3), ec, glow, back, bc, col, to. nil: as it came. line: the U.Edge round it; hue: a class colour for "class"; steer: the addon turns the bar itself
+function U.Skin(b, v, line, hue, steer)
+  local t = b:GetStatusBarTexture()
+  if not v and not b.skin then return end
+  v = v or {}; b.skin = true
+  local function ink(c) if c == "class" then return hue end return c end
+  if b.curve then          -- (a curve is a picture: only its colours can be changed)
+    if b.shine then b.shine:Hide() end
+    if b.shade then local r, g, bl = hex(ink(v.bc) or "080808"); b.shade:SetVertexColor(r, g, bl, v.back or 0.75) end
+    return
+  end
+  local file = U.BarFile(v.tex); if b.texIs ~= file then b.texIs = file; t:SetTexture(file) end
+  if v.rnd then U.Clip(b.back, b); U.Clip(t, b); U.OwnRound(b, v.rnd); b.mineRound = true elseif b.mineRound then b.mineRound = nil; U.OwnRound(b, nil); local h = b.inside; b:Within(h) end
+  line = line or b.edge
+  if not line and (v.edge or v.ec) then line = U.Edge(b, "foot", 1); line.made = true; b.edge = line end
+  if line and line.Mine then local thick = v.edge; if line.made and thick == nil and not v.ec then thick = 0 end line:Mine(thick, ink(v.ec)) end
+  if v.back or v.bc or b.backMine then          -- (over what the addon gave it, which can change under it)
+    local k, a, how = U.Worn(b.back); if not (b.backMine and b.backSet and b.backSet[1] == k and b.backSet[2] == a) then b.backMine = { k, a, how } end
+    local m = b.backMine
+    if v.back or v.bc then U.Wear(b.back, v.bc or m[1], v.back or m[2], m[3]); b.backSet = { v.bc or m[1], v.back or m[2] } else U.Wear(b.back, m[1], m[2], m[3]); b.backMine, b.backSet = nil, nil end
+  end
+  if (v.glow or 0) > 0 then
+    if not b.shine then b.shine = b:CreateTexture(nil, "BACKGROUND", nil, -8); b.shine:SetTexture(A.MEDIA .. "Bars\\soft"); if b.shine.SetTextureSliceMargins then b.shine:SetTextureSliceMargins(26, 26, 26, 26) end b.shine:SetPoint("TOPLEFT", -13, 13); b.shine:SetPoint("BOTTOMRIGHT", 13, -13) end
+    b.shine:SetVertexColor(hex(ink(v.ec) or ink(v.col) or hue or U.c.gold)); b.shine:SetAlpha(v.glow); b.shine:Show()
+  elseif b.shine then b.shine:Hide() end
+  if not steer and (v.to or b.dir0) then
+    local o, back = b:GetOrientation(), b:GetReverseFill() and true or false
+    if not (b.dir0 and b.dirSet and b.dirSet[1] == o and b.dirSet[2] == back) then b.dir0 = { o, back } end          -- (the addon laid it out anew)
+    local d = U.WAYS[v.to] or b.dir0; b:SetOrientation(d[1]); b:SetReverseFill(d[2]); b.dirSet = { b:GetOrientation(), b:GetReverseFill() and true or false }; if b.SetRotatesTexture then b:SetRotatesTexture(d[1] == "VERTICAL") end
+    if not v.to then b.dir0 = nil end
+  end
+end
 function U.Edge(f, key, size, alpha, square)
   local e = {}
   size = size or 1
   if not square then          -- (one drawing with round corners)
-    local t = f:CreateTexture(nil, "BORDER"); U.Shape(t, size >= 2 and "f" or "e"); U.Wear(t, key or "foot", alpha or 1, "tint"); t:SetPoint("TOPLEFT", -size, size); t:SetPoint("BOTTOMRIGHT", size, -size); e.t = t
-    function e:Key(k, a) U.Wear(t, k, a or 1) end
-    function e:SetShown(v) t:SetShown(v and true or false) end
+    local t = f:CreateTexture(nil, "BORDER"); U.Shape(t, size >= 2 and "f" or "e"); U.Wear(t, key or "foot", alpha or 1, "tint"); t:SetPoint("TOPLEFT", -size, size); t:SetPoint("BOTTOMRIGHT", size, -size); e.t = t; lines[t] = f; round[f] = round[f] or {}; round[f][t] = true
+    e.k, e.a, e.on = key or "foot", alpha or 1, true
+    local function draw() U.Wear(t, e.hue or e.k, e.hue and 1 or e.a); t:SetShown(e.on and not e.off); for _, x in pairs(e.more or {}) do U.Wear(x, e.hue or e.k, e.hue and 1 or e.a, "tint"); x:SetShown(e.on and not e.off and x.want or false) end end
+    function e:Key(k, a) e.k, e.a = k, a or 1; draw() end
+    function e:SetShown(v) e.on = v and true or false; draw() end
+    -- what somebody chose for it: how thick (0 = no line), which colour. nil: as the addon has it
+    function e:Mine(thick, hue)
+      e.off, e.hue = thick == 0, hue
+      -- (thicker: more lines, each one further out)
+      local kind = thick and "e" or size >= 2 and "f" or "e"; local z = thick and 1 or size
+      if e.kind ~= kind .. z then e.kind = kind .. z; t:SetPoint("TOPLEFT", -z, z); t:SetPoint("BOTTOMRIGHT", z, -z); t.roundIs = nil; shaped[t] = kind; A.Try(shape, t) end
+      e.more = e.more or {}
+      for i = 2, 3 do
+        local x = e.more[i]
+        if not x and thick and thick >= i then x = f:CreateTexture(nil, "BORDER"); e.more[i] = x; x:SetPoint("TOPLEFT", -i, i); x:SetPoint("BOTTOMRIGHT", i, -i); extra[x] = i - 1; lines[x] = f; round[f][x] = true; U.Shape(x, "e") end
+        if x then x.want = thick and thick >= i end
+      end
+      draw()
+    end
     return e
   end
   for i = 1, 4 do e[i] = U.Flat(f, key or "foot", alpha or 1, "BORDER") end

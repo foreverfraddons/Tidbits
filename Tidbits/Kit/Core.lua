@@ -174,13 +174,17 @@ local function fine(n) return type(n) == "number" and n == n and math.abs(n) <= 
 local function tidy(p)
   if type(p.ed) == "table" then for k, t in pairs(p.ed) do if type(t) ~= "table" then p.ed[k] = nil else for id, v in pairs(t) do if type(v) ~= "table" then t[id] = nil else
     local function n(key, lo, hi) local q = v[key]; if q ~= nil then v[key] = type(q) == "number" and q == q and A.Clamp(q, lo, hi) or nil end end
-    n("x", -600, 600); n("y", -400, 400); n("s", 0.3, 4); n("o", 0.05, 1); if not ({ plain = 1, bold = 1, game = 1 })[v.face] then v.face = nil end if not ({ none = 1, thin = 1, thick = 1 })[v.line] then v.line = nil end v.hide = v.hide == true or nil; if v.when ~= "fight" and v.when ~= "calm" then v.when = nil end if type(v.col) ~= "string" or not v.col:match("^%x%x%x%x%x%x$") then v.col = nil end
+    n("x", -600, 600); n("y", -400, 400); n("s", 0.3, 4); n("o", 0.05, 1); for _, q in ipairs({ "rnd", "edge", "cut" }) do n(q, q == "cut" and 1 or 0, q == "rnd" and 8 or q == "edge" and 3 or 24); if v[q] then v[q] = math.floor(v[q] + 0.5) end end n("glow", 0, 1); n("len", 0.1, 1.5); n("back", 0, 1)
+    for _, q in ipairs({ "tex", "face" }) do local x = v[q]; if type(x) ~= "string" or #x > 100 or not (x:find("^%l+$") or x:find("^sm:[^|%c]+$")) or x == "own" then v[q] = nil end end
+    for _, q in ipairs({ "col", "ec", "bc" }) do local x = v[q]; if type(x) ~= "string" or not (x:find("^%x%x%x%x%x%x$") or x == "class" and q ~= "bc") then v[q] = nil end end
+    if not ({ right = 1, left = 1, up = 1, down = 1 })[v.to] then v.to = nil end if not ({ LEFT = 1, CENTER = 1, RIGHT = 1 })[v.side] then v.side = nil end v.shade = v.shade == true or nil; if type(v.say) ~= "string" or not v.say:find("^%l+$") then v.say = nil end if not ({ none = 1, thin = 1, thick = 1 })[v.line] then v.line = nil end v.hide = v.hide == true or nil; if v.when ~= "fight" and v.when ~= "calm" then v.when = nil end
   end end end end end
   for k, at in pairs(p.pos) do if type(at) ~= "table" or not fine(at[1]) or not fine(at[2]) then p.pos[k] = nil end end
   for k, t in pairs(p.ties) do if type(t) ~= "table" or type(t.to) ~= "string" or not fine(t.x) or not fine(t.y) then p.ties[k] = nil end end
 end
 A.Tidy = tidy
-function A:Get(path)
+function A:Get(path)          -- (a path, or { get, set })
+  if type(path) == "table" then return path[1]() end
   local t, k = walk(A.db, path)
   if t then return t[k] end
 end
@@ -192,6 +196,7 @@ function A:Changed(path)
   C_Timer.After(0, function() pending = nil; if live and A.OnRefresh then try(A.OnRefresh) end; A:Fire("REFRESHED") end)
 end
 function A:Set(path, value)
+  if type(path) == "table" then return path[2](value) end
   local t, k = walk(A.db, path, true)
   if t[k] == value then return end
   t[k] = value

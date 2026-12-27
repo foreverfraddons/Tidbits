@@ -174,8 +174,8 @@ block({ id = "skills", name = "Professions", events = { "SKILL_LINES_CHANGED", "
     if a[1] then local n, _, r, m = GetProfessionInfo(a[1]); if P(n) then return n .. " " .. P(r, 0) .. SOFT .. "/" .. P(m, 0) .. "|r" end end
     return SOFT .. "No profession|r"
   end, card = function(add) if GetProfessions then for i = 1, 6 do local p = select(i, GetProfessions()); if p then local n, _, r, m = GetProfessionInfo(p); add(P(n, "?"), P(r, 0) .. " of " .. P(m, 0)) end end end end })
-block({ id = "menu", name = "Game menu", read = function() return "Menu" end, card = function(add) add("Opens the game's menu.", "") end,
-  click = function() if InCombatLockdown() then A:Print("not during a fight.") elseif GameMenuFrame then GameMenuFrame:Show() end end })
+block({ id = "menu", name = "Menu buttons", read = function() return "Menu" end, card = function(add) add("Character, spells, quests, guild and the rest.", "", "a6a6a6") end,
+  click = function(_, x) A.M.Sheet(x) end })
 -- other addons that offer a text (the usual broker way): each becomes a block of its own
 function B.Feeds()
   local LS = rawget(_G, "LibStub")

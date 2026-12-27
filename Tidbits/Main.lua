@@ -9,7 +9,7 @@ local WHEN = { { "always", "Always" }, { "calm", "Not in a fight" }, { "fight", 
 local MAX = 8
 local function newBar(edge) return { edge = edge or "BOTTOM", full = true, h = 34, font = 13, gap = 18, back = 0.92, look = "strip", when = "always", over = false, line = true, left = {}, mid = {}, right = {} } end
 local start = newBar(); start.left = { "gold", "hour", "bags", "gear" }; start.mid = { "clock", "place" }; start.right = { "mail", "friends", "guild", "menu" }
-local defaults = { bars = { start }, limits = { gear = 30, bags = 8, items = 5 }, bagsUsed = false, clock24 = true, clockServer = false, coords = true, items = {}, now = 1 }
+local defaults = { bars = { start }, limits = { gear = 30, bags = 8, items = 5 }, bagsUsed = false, clock24 = true, clockServer = false, coords = true, items = {}, now = 1, put = { menu = false, bags = false } }
 local function lookAll(l, h, back) return { bars = nil, l = l, h = h, back = back } end
 local looks = {
   { id = "strip", name = "Strip", about = "One solid bar from edge to edge, experience along its inner edge.", values = {} },
@@ -248,6 +248,7 @@ local function listen()
   end
 end
 function A.OnRefresh()
+  A.M.Away("menu", A.db.put.menu); A.M.Away("bags", A.db.put.bags)
   for i = 1, math.max(#bars, #A.db.bars) do
     local c = A.db.bars[i]
     if c then
@@ -258,7 +259,7 @@ function A.OnRefresh()
   listen()
 end
 function A.OnOn() fight = InCombatLockdown() end
-function A.OnOff() listen(); for _, b in ipairs(bars) do b:Hide(); b.job = A:Stop(b.job); b.open = nil; if b.zone then b.zone:Hide() end end closeCard() end
+function A.OnOff() A.M.Away("menu", false); A.M.Away("bags", false); listen(); for _, b in ipairs(bars) do b:Hide(); b.job = A:Stop(b.job); b.open = nil; if b.zone then b.zone:Hide() end end closeCard() end
 function A.OnArrange() A.OnRefresh() end
 A:On("PLAYER_REGEN_DISABLED", function() fight = true; for i in ipairs(bars) do paintBar(i) end end)
 A:On("PLAYER_REGEN_ENABLED", function() fight = false; for i in ipairs(bars) do paintBar(i) end end)
@@ -361,7 +362,7 @@ local pages = {
   { name = "Blocks", { "custom", 42, pickBar }, { "custom", 300, board } },
   { name = "The bar", covered = true, { line = { "choice", { function() return (now()) end, function(v) A.db.now = v; A:Changed("now") end }, "Which bar", function() local o = {}; for i = 1, #A.db.bars do o[i] = { i, "Bar " .. i } end return o end }, "custom", 42, pickBar }, opt("choice", "look", "Look", LOOKS), opt("choice", "edge", "Where", EDGES), opt("toggle", "full", "From edge to edge"), opt("choice", "when", "Shows", WHEN), opt("slider", "h", "Thickness", 18, 46, 1), opt("slider", "font", "Letters", 9, 20, 1), opt("slider", "gap", "Space between blocks", 2, 40, 1),
     opt("slider", "back", "Strength of the background", 0, 1, 0.05, function(v) return ("%d%%"):format(v * 100 + 0.5) end), opt("toggle", "line", "Thin line with your experience"), opt("toggle", "over", "In front of everything else") },
-  { name = "Details", { "head", "Speak up when" }, { "slider", "limits.gear", "Gear is under", 5, 90, 5, function(v) return v .. "%" end }, { "slider", "limits.bags", "Free bag spaces are", 0, 30, 1 }, { "slider", "limits.items", "Ammo or reagents are", 1, 200, 1 },
+  { name = "Details", { "text", "The word Menu on a bar opens all the game's menu buttons, with their keys. Then its own row can go." , show = function() return not A.M.Ruled() end }, { "toggle", "put.menu", "Put the game's menu buttons away", show = function() return not A.M.Ruled() end }, { "toggle", "put.bags", "Put the game's bag buttons away", show = function() return not A.M.Ruled() end }, { "head", "Speak up when" }, { "slider", "limits.gear", "Gear is under", 5, 90, 5, function(v) return v .. "%" end }, { "slider", "limits.bags", "Free bag spaces are", 0, 30, 1 }, { "slider", "limits.items", "Ammo or reagents are", 1, 200, 1 },
     { "head", "How they read" }, { "toggle", "bagsUsed", "Bags: used instead of free" }, { "toggle", "clock24", "Clock with 24 hours" }, { "toggle", "clockServer", "Server time" }, { "toggle", "coords", "Coordinates behind the place" },
     { "edit", function(v) local id = tonumber(v); if id and C_Item.GetItemInfoInstant(id) then table.insert(A.db.items, id); A:Changed("items") else A:Print("that isn't an item number.") end end, "Count another item", "Item number, then Enter" },
     { "button", function() wipe(A.db.items); A:Changed("items") end, "Forget the items you added", "Forget" } },
@@ -382,5 +383,5 @@ end
 local editor = { grip = function(_, id) local _, c = now(); return id == "*" and { h = { function() return c.h end, function(v) c.h = v; A.db.look = "custom"; A:Changed("bars") end, 18, 46 } } or nil end, part = function(_, id) local o = {}; for _, r in ipairs(pages[2]) do if type(r.line) == "table" and ({ text = { Letters = 1, Thickness = 1 }, small = { Letters = 1 }, icon = { Thickness = 1, ["Space between blocks"] = 1 } })[id][r.line[3]] then o[#o + 1] = r.line end end
   if id == "text" then for _, r in ipairs(pages[3]) do if r[1] == "toggle" then o[#o + 1] = r end end end return o end, kinds = { { "block", "A block" } }, make = function(h) local x = newCell(h); x.example = true; x:SetPoint("CENTER"); return x end, size = function() local _, c = now(); return 120, c.h end,
   draw = function(x) local _, c = now(); x.block = B.by.gold or B.by.time or select(2, next(B.by)); fillCell(x, c); x:SetSize(x.want or 100, c.h); A:Fit(x, "block") end }
-A:Setup({ editor = editor, name = "Tidbits", slug = "tidbits", rev = 4, version = "0.3.1", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
+A:Setup({ editor = editor, name = "Tidbits", slug = "tidbits", rev = 6, version = "0.4.0", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
   start = function() B.Login(); B.Feeds() end })
