@@ -11,11 +11,27 @@ function A:Part(f, id, label, r, o)
   f.parts = f.parts or {}
   local p = { id = id, label = label, r = r, o = o, frame = f }
   f.parts[#f.parts + 1] = p; f.parts[id] = p
+  E.Follow(r)
   return p
 end
 local function near(a, b) return a == b or type(a) == "number" and type(b) == "number" and math.abs(a - b) < 0.01 end
-local function points(r) local o = {}; for i = 1, r:GetNumPoints() do o[i] = { r:GetPoint(i) } end return o end
-local function same(a, b) if not b or #a ~= #b then return false end for i, p in ipairs(a) do for k = 1, 5 do if not near(p[k], b[i][k]) then return false end end end return true end
+-- where the addon itself put something: noted as it is said. The game can't be asked: once a hidden number (your health) is in a text, its place is hidden too.
+local spots = setmetatable({}, { __mode = "k" })
+function E.Follow(r)
+  if spots[r] then return end
+  local at, cls = {}, getmetatable(r).__index; spots[r] = at
+  for i = 1, r:GetNumPoints() do local a, b, c, x, y = r:GetPoint(i); if a and not A.Secret(a) and not A.Secret(x) then at[#at + 1] = { a, b, c, x, y } end end
+  r.ClearAllPoints = function(o) wipe(at); cls.ClearAllPoints(o) end
+  r.SetAllPoints = function(o, to, ...) to = to or o:GetParent(); wipe(at); at[1], at[2] = { "TOPLEFT", to, "TOPLEFT", 0, 0 }, { "BOTTOMRIGHT", to, "BOTTOMRIGHT", 0, 0 }; cls.SetAllPoints(o, to, ...) end
+  r.SetPoint = function(o, a, b, c, x, y)
+    if type(b) == "number" then b, c, x, y = nil, nil, b, c elseif type(c) == "number" then c, x, y = nil, c, x end
+    b = b or o:GetParent(); c = c or a; x, y = x or 0, y or 0
+    if type(b) == "string" then b = _G[b] end
+    local e; for _, q in ipairs(at) do if q[1] == a then e = q end end
+    if not e then e = {}; at[#at + 1] = e end
+    e[1], e[2], e[3], e[4], e[5] = a, b, c, x, y; cls.SetPoint(o, a, b, c, x, y)
+  end
+end
 -- holds one value on something of ours, whatever the addon itself writes there later; nil lets go
 local function hold(r, method, ...)
   local real = getmetatable(r).__index[method]
@@ -40,16 +56,16 @@ local function strength(p, v) if v.hide then return 0 end if (v.when == "fight" 
 local function fit(p, v, k)
   local r, m = p.r, E.made[p]
   if not m then if not v then return end m = {}; E.made[p] = m end
-  -- where the addon itself put it: whatever is there now, unless that is still our own work
-  local now = points(r); if not same(now, m.ours) then m.base = now end
+  local at, cls = spots[r], getmetatable(r).__index          -- (where the addon itself put it)
   v = v or {}
   local x, y = (v.x or 0) * k, (v.y or 0) * k
   -- (a frame counts its place in its own size: made twice as big, every step would be twice as long)
   local z = not p.o.text and r.SetScale and r:GetObjectType() ~= "Texture" and (v.s or 1) or 1
   if z ~= 1 or m.scaled then r:SetScale(z); m.scaled = z ~= 1 or nil end
-  if m.base and #m.base > 0 and (x ~= 0 or y ~= 0 or z ~= 1 or m.ours) then
-    r:ClearAllPoints(); for _, q in ipairs(m.base) do r:SetPoint(q[1], q[2], q[3], ((q[4] or 0) + x) / z, ((q[5] or 0) + y) / z) end
-    m.ours = (x ~= 0 or y ~= 0 or z ~= 1) and points(r) or nil
+  local moved = x ~= 0 or y ~= 0 or z ~= 1
+  if #at > 0 and (moved or m.moved) then
+    cls.ClearAllPoints(r); for _, q in ipairs(at) do cls.SetPoint(r, q[1], q[2], q[3], (q[4] + x) / z, (q[5] + y) / z) end
+    m.moved = moved or nil
   end
   local s = v.s or 1
   if p.o.text then
@@ -242,7 +258,7 @@ function E.Page(row)
   local function tool(t, w, fn, tip) local b = U.Button(tools, t, w, fn, 22); b:SetPoint("RIGHT", -bx, 0); bx = bx + w + 4; U.Hint(b, t, tip); return b end
   tool("Fit", 36, function() P.fitNow = true; P:Draw() end, "The whole thing in view."); tool("+", 24, function() zoom(P.zoom + 0.25) end, "Closer. The mouse wheel does it too."); tool("-", 24, function() zoom(P.zoom - 0.25) end, "Further away.")
   P.gridB = tool("Grid", 44, function() A.sv.global.edGrid = A.sv.global.edGrid == false; grid(); P:Side() end, "Parts settle on whole steps and on each other. Hold Shift for free moving.")
-  P.undoB = tool("Undo", 48, function() local u = table.remove(undo); if not u then return end if u.ed then A.db.ed = u.ed elseif u.fn then u.fn(u.v) else A:Set(u.path, u.v) end last[1] = nil; sync() end, "One step back, also for the settings at the side.")
+  P.undoB = tool("Undo", 48, function() local u = table.remove(undo); if not u then return end if u.ed then A.db.ed = u.ed elseif u.many then for _, q in ipairs(u.many) do if type(q[1]) == "table" then q[1][2](q[2]) else A:Set(q[1], q[2]) end end elseif u.fn then u.fn(u.v) else A:Set(u.path, u.v) end last[1] = nil; sync() end, "One step back, also for the settings at the side.")
   -- empty ground: drag moves the view
   stage:EnableMouse(true); stage:EnableMouseWheel(true)
   stage:SetScript("OnMouseWheel", function(_, d) zoom(P.zoom + d * 0.25) end)
@@ -265,18 +281,66 @@ function E.Page(row)
     for _, q in ipairs(obj().parts) do if q ~= p and q.r:IsShown() then local x2, y2, w2, h2 = rect(q.r); if x2 then tx(x2); tx(x2 - w2 / 2 + w / 2); tx(x2 + w2 / 2 - w / 2); ty(y2); ty(y2 - h2 / 2 + h / 2); ty(y2 + h2 / 2 - h / 2) end end end
     return bx or nx, by or ny
   end
+  -- the handles: pull a side or a corner of the frame (or of a bar) and its real size changes. cfg.editor.grip(kind, part) says which settings that are:
+  -- { w = path, h = path }, a path or { get, set, least, most }
+  local ring = CreateFrame("Frame", nil, over); ring:EnableMouse(false); ring.e = U.Edge(ring, "gold", 1); ring.n = U.WorldText(ring, 11, "gold", true); ring.n:SetPoint("BOTTOM", ring, "TOP", 0, 9); ring:Hide()
+  local pulls = {}; P.pulls, P.ring = pulls, ring
+  local function value(g) if type(g) == "table" then return g[1](), g[3], g[4], 1 end local v = A:Get(g); return v, A:Room(g, v) end
+  local function give(g, v) local now, lo, hi, st = value(g); v = A.Clamp(math.floor(v / st + 0.5) * st, lo, hi); if type(now) == "number" and math.abs(v - now) > 0.001 then if type(g) == "table" then g[2](v) else A:Set(g, v) end return true end end
+  local function grips() return cfg.grip and cfg.grip(P.kind, P.part) or {} end
+  local function pull(i, hx, hy)
+    local b = CreateFrame("Button", nil, over); pulls[i] = b; b.hx, b.hy = hx, hy; b:SetSize(16, 16); b.t = U.Round(b, "gold", 1, "OVERLAY"); b.t:SetPoint("CENTER"); b.t:SetSize(hx == 0 and 18 or 9, hy == 0 and 18 or 9)
+    b:SetScript("OnEnter", function() U.Wear(b.t, "text", 1, "tint") end); b:SetScript("OnLeave", function() U.Wear(b.t, "gold", 1, "tint") end)
+    b:SetScript("OnMouseDown", function()
+      local g, r = grips(), P.part == ALL and obj() or obj().parts[P.part].r; local x, y, w, h = rect(r); if not x then return end
+      local s = stage:GetEffectiveScale(); local gx, gy = hx ~= 0 and g.w or nil, hy ~= 0 and g.h or nil
+      local same = gx ~= nil and gx == gy          -- (one size for both ways)
+      local vw, vh = gx and value(gx), gy and value(gy)
+      local cx, cy = GetCursorPosition(); local moved
+      -- the frame stays in the middle of the ground, so a side follows the mouse when it grows twice as much
+      local both = (P.part == ALL or g.both) and 2 or 1; local noted
+      b:SetScript("OnUpdate", function()
+        local mx, my = GetCursorPosition(); local dx, dy = (mx - cx) / s * hx * both, (my - cy) / s * hy * both
+        if not moved then if math.abs(mx - cx) < 2 and math.abs(my - cy) < 2 then return end moved = true; P.fitNow = nil end          -- (the ground stands still while you pull)
+        local kw, kh = (w + dx) / math.max(w, 1), (h + dy) / math.max(h, 1)
+        local did
+        if same then did = give(gx, vw * math.max(kw, kh, 0.05)) else if gx then did = give(gx, vw * math.max(kw, 0.05)) end if gy then did = give(gy, vh * math.max(kh, 0.05)) or did end end
+        if did and not noted then          -- (one pull is one step back)
+          noted = true; last[1] = nil; local many = {}; if gx then many[1] = { gx, vw } end if gy and not same then many[#many + 1] = { gy, vh } end step({ many = many })
+        end
+        if did then P:Draw() end
+      end)
+    end)
+    local function done() if b:GetScript("OnUpdate") then b:SetScript("OnUpdate", nil); sync() end end
+    b:SetScript("OnMouseUp", done); b:SetScript("OnHide", done)
+    return b
+  end
+  function P:Pulls()
+    local o = obj(); local p = P.part ~= ALL and o and o.parts and o.parts[P.part]; local r = P.part == ALL and o or p and p.r
+    local x, y, w, h; if r and (P.part == ALL or r:IsVisible()) then x, y, w, h = rect(r) end
+    local g = grips(); local any = x ~= nil and w > 0 and h > 0
+    ring:SetShown(any and P.part == ALL)
+    if any and P.part == ALL then ring:ClearAllPoints(); ring:SetPoint("CENTER", stage, "CENTER", x, y); ring:SetSize(w, h); ring:SetFrameLevel(over:GetFrameLevel() + 62); local n = "The frame"; for _, k in ipairs(cfg.kinds) do if k[1] == P.kind then n = k[2] end end ring.n:SetText(n) end
+    for i, q in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }) do
+      local hx, hy = q[1], q[2]
+      local ok = any and (hx == 0 or g.w) and (hy == 0 or g.h) and (P.part == ALL or p.o.noSize or false) and true or false
+      if hx ~= 0 and hy ~= 0 and any and P.part ~= ALL and h < 30 then ok = false end          -- (a thin bar: its sides are enough)
+      local b = pulls[i] or ok and pull(i, hx, hy)
+      if b then if ok then b:ClearAllPoints(); b:SetPoint("CENTER", stage, "CENTER", x + hx * (w / 2 + 3), y + hy * (h / 2 + 3)); b:SetFrameLevel(over:GetFrameLevel() + 66) end b:SetShown(ok) end
+    end
+  end
   local function hitbox(i)
     local b = CreateFrame("Button", nil, over); hits[i] = b
     b.e = U.Edge(b, "accent", 1); b.bg = U.Flat(b, "accent", 0.12); b.bg:SetAllPoints()
     b.n = U.WorldText(b, 11, "gold", true); b.n:SetPoint("BOTTOM", b, "TOP", 0, 3)
-    b.c = CreateFrame("Button", nil, b); b.c:SetSize(11, 11); b.c:SetPoint("CENTER", b, "BOTTOMRIGHT"); b.c.t = U.Round(b.c, "gold", 1, "OVERLAY"); b.c.t:SetAllPoints()
+    b.c = CreateFrame("Button", nil, b); b.c:SetSize(15, 15); b.c:SetPoint("CENTER", b, "BOTTOMRIGHT"); b.c.t = U.Round(b.c, "gold", 1, "OVERLAY"); b.c.t:SetAllPoints()
     local function look(on) local me = P.part == b.p.id; b.e:Key(me and "gold" or "accent", (me or on) and 1 or 0); b.bg:SetAlpha(me and 0 or on and 1 or 0); b.n:SetText((me or on) and b.p.label or ""); b.c:SetShown(me and not b.p.o.noSize) end
     b.Look = look
     b:SetScript("OnEnter", function() look(true) end); b:SetScript("OnLeave", function() look(false) end)
     local function drag(self, fn) self:SetScript("OnUpdate", fn) end
     b:SetScript("OnMouseDown", function(_, btn)
       if btn == "RightButton" then mark(); put(P.kind, b.p.id, "x", nil); put(P.kind, b.p.id, "y", nil); put(P.kind, b.p.id, "s", nil); P.part = b.p.id; sync() return end
-      P.part = b.p.id; if b.p.o.peek then P:Draw() else P:Side() end for _, q in ipairs(hits) do if q:IsShown() then q.Look(false) end end
+      P.part = b.p.id; if b.p.o.peek then P:Draw() else P:Side() end for _, q in ipairs(hits) do if q:IsShown() then q.Look(false) end end P:Pulls()
       if b.p.o.noMove then return end
       local cx, cy = GetCursorPosition(); local s = stage:GetEffectiveScale(); local mx, my = rect(b.p.r); if not mx then return end
       local ox, oy, moved = get(P.kind, b.p.id, "x") or 0, get(P.kind, b.p.id, "y") or 0, false
@@ -304,6 +368,7 @@ function E.Page(row)
     table.sort(list, function(a, b) return a[4] * a[5] > b[4] * b[5] end)          -- (small ones on top, so everything can be reached)
     for i, l in ipairs(list) do local b = hits[i] or hitbox(i); b.p = l[1]; b:SetFrameLevel(over:GetFrameLevel() + math.min(i, 60)); b:ClearAllPoints(); b:SetPoint("CENTER", stage, "CENTER", l[2], l[3]); b:SetSize(l[4], l[5]); b:Show(); b.Look(false) end
     for i = #list + 1, #hits do hits[i]:Hide() end
+    P:Pulls()
     tools:SetFrameLevel(over:GetFrameLevel() + 70)
   end
   function P:Draw()
@@ -322,7 +387,7 @@ function E.Page(row)
   -- is this part switched on: by its own setting (o.on), and not hidden here
   local function isOn(p) return not get(P.kind, p.id, "hide") and (not p.o.on or p.o.on.get(P.kind) and true or false) end
   local pick = U.Choice(strip, 190, function() local o = { { ALL, "The whole thing" } }; for _, p in ipairs(obj() and obj().parts or {}) do o[#o + 1] = { p.id, p.label .. (isOn(p) and "" or " (off)") } end return o end, function() return P.part end, function(v) P.part = v; P:Draw() end); pick:SetPoint("LEFT")
-  local tip = U.Text(strip, 11, "soft"); tip:SetPoint("LEFT", pick, "RIGHT", 10, 0); tip:SetPoint("RIGHT"); tip:SetWordWrap(false); tip:SetText("Click a part, or the empty ground for the whole.")
+  local tip = U.Text(strip, 11, "soft"); tip:SetPoint("LEFT", pick, "RIGHT", 10, 0); tip:SetPoint("RIGHT"); tip:SetWordWrap(false); tip:SetText("Click a part, or beside it for the whole frame.")
   -- the side: everything about the chosen part. Its own settings first, then its place and look
   local S, IN = { was = {} }, SIDE - 16
   S.t = U.Text(side, 15, "accent", true); S.t:SetPoint("TOPLEFT", 0, -4); S.t:SetPoint("RIGHT", -50, 0); S.t:SetWordWrap(false)

@@ -2,7 +2,7 @@
 ## Title: |cffe0a87fTidbits|r
 ## Notes: Slim bars with the bits you want to know: gold, bags, gear, experience, friends, mail, the clock and more. Put them on any edge or anywhere.
 ## Author: Fatedfr
-## Version: 0.3.0
+## Version: 0.3.1
 ## SavedVariables: TidbitsDB
 ## IconTexture: Interface\AddOns\Tidbits\Media\icon
 ## OptionalDeps: CommandCenter

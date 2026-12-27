@@ -379,8 +379,8 @@ local function preview(box)
     shape(bar, c); arrange(bar, c)
   end
 end
-local editor = { part = function(_, id) local o = {}; for _, r in ipairs(pages[2]) do if type(r.line) == "table" and ({ text = { Letters = 1, Thickness = 1 }, small = { Letters = 1 }, icon = { Thickness = 1, ["Space between blocks"] = 1 } })[id][r.line[3]] then o[#o + 1] = r.line end end
+local editor = { grip = function(_, id) local _, c = now(); return id == "*" and { h = { function() return c.h end, function(v) c.h = v; A.db.look = "custom"; A:Changed("bars") end, 18, 46 } } or nil end, part = function(_, id) local o = {}; for _, r in ipairs(pages[2]) do if type(r.line) == "table" and ({ text = { Letters = 1, Thickness = 1 }, small = { Letters = 1 }, icon = { Thickness = 1, ["Space between blocks"] = 1 } })[id][r.line[3]] then o[#o + 1] = r.line end end
   if id == "text" then for _, r in ipairs(pages[3]) do if r[1] == "toggle" then o[#o + 1] = r end end end return o end, kinds = { { "block", "A block" } }, make = function(h) local x = newCell(h); x.example = true; x:SetPoint("CENTER"); return x end, size = function() local _, c = now(); return 120, c.h end,
   draw = function(x) local _, c = now(); x.block = B.by.gold or B.by.time or select(2, next(B.by)); fillCell(x, c); x:SetSize(x.want or 100, c.h); A:Fit(x, "block") end }
-A:Setup({ editor = editor, name = "Tidbits", slug = "tidbits", rev = 3, version = "0.3.0", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
+A:Setup({ editor = editor, name = "Tidbits", slug = "tidbits", rev = 4, version = "0.3.1", rivals = { "EllesmereUIDataBars" }, slash = { "tidbits" }, defaults = defaults, looks = looks, pages = pages, preview = preview, previewHeight = 110, open = { bars = true, items = true }, check = check,
   start = function() B.Login(); B.Feeds() end })

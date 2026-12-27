@@ -12,6 +12,13 @@ local function spot(f)
   return x * s - cx, y * s - cy, (f:GetWidth() or 0) * s, (f:GetHeight() or 0) * s
 end
 A.Spot = spot
+-- what you see of a piece: its frame, or only the part of it that shows (o.bounds gives that from the middle of the frame: x, y, w, h)
+local function seen(p)
+  local x, y, w, h = spot(p.frame)
+  if x and p.o.bounds then local ok, dx, dy, w2, h2 = pcall(p.o.bounds); if ok and dx then return x + dx, y + dy, w2, h2, dx, dy end end
+  return x, y, w, h, 0, 0
+end
+A.Seen = seen
 -- label: what the player reads. x, y: where its middle sits when nothing was moved. o.size = settings path for the mouse wheel, o.on() = is it in use
 function A:Piece(key, frame, label, x, y, o)
   local p = { key = key, id = A.cfg.slug .. ":" .. key, frame = frame, label = label, x = x, y = y, o = o or {}, addon = A }
@@ -106,8 +113,9 @@ end
 
 -- nearest line to snap to: returns the new middle, and the line that was hit
 local SNAP = 8
-function A:Snap(p, x, y)
-  local _, _, w, h = spot(p.frame)
+function A:Snap(p, fx, fy)
+  local _, _, w, h, ox, oy = seen(p); ox, oy = ox or 0, oy or 0
+  local x, y = fx + ox, fy + oy          -- (the middle of what shows; given back as the middle of the frame)
   local g = hub.gridSnap
   if g then          -- (on a grid: the edge or the middle that is nearest to a line goes onto it)
     local function near(at, half)
@@ -116,7 +124,7 @@ function A:Snap(p, x, y)
       return best, line
     end
     local nx, lx = near(x, w / 2); local ny, ly = near(y, h / 2)
-    return nx, ny, lx, ly
+    return nx - ox, ny - oy, lx, ly
   end
   local sw, sh = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
   local bx, by, dx, dy = nil, nil, SNAP, SNAP
@@ -127,7 +135,7 @@ function A:Snap(p, x, y)
   tryX(-sw + w / 2, -sw); tryX(sw - w / 2, sw); tryY(-sh + h / 2, -sh); tryY(sh - h / 2, sh)
   for id, q in pairs(hub.movers) do
     if id ~= p.id and q.frame:IsShown() and not (q.addon.db and q.addon.db.ties[q.key] and q.addon.db.ties[q.key].to == p.id) then
-      local qx, qy, qw, qh = spot(q.frame)
+      local qx, qy, qw, qh = seen(q)
       if qx then
         local l, r, b, t = qx - qw / 2, qx + qw / 2, qy - qh / 2, qy + qh / 2
         if math.abs(qy - y) < 260 then
@@ -139,7 +147,7 @@ function A:Snap(p, x, y)
       end
     end
   end
-  return bx or x, by or y, bx and lineX, by and lineY
+  return (bx or x) - ox, (by or y) - oy, bx and lineX, by and lineY
 end
 
 -- ---------------------------------------------------------------- the boxes you drag
@@ -166,6 +174,8 @@ local function limits(path, v)
   return found[path]
 end
 -- the size of a piece: a setting of its addon. Returns now, as it came, least, most, step
+-- least, most and step of any number setting
+function A:Room(path, v) local l = A.limits[path] or limits(path, v); return l[1], l[2], l[2] > 10 and 1 or 0.05 end
 function A:SizeOf(p)
   local path = p.o.size
   if not path then return end
@@ -201,7 +211,7 @@ local function box(p)
   if p.o.size then          -- pull the corner: bigger or smaller, the middle stays
     local g = CreateFrame("Button", nil, b); b.grip = g; g:SetSize(18, 18); g:SetPoint("BOTTOMRIGHT", 3, -3); g:SetFrameLevel(b:GetFrameLevel() + 5)
     g.t = g:CreateTexture(nil, "OVERLAY"); g.t:SetAllPoints(); g.t:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"); g.h = g:CreateTexture(nil, "HIGHLIGHT"); g.h:SetAllPoints(); g.h:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-    local function far() local cx, cy = GetCursorPosition(); local s = UIParent:GetEffectiveScale(); local x, y = spot(p.frame); local mx, my = UIParent:GetCenter(); return math.max(8, math.sqrt((cx / s - mx - x) ^ 2 + (cy / s - my - y) ^ 2)) end
+    local function far() local cx, cy = GetCursorPosition(); local s = UIParent:GetEffectiveScale(); local x, y = seen(p); local mx, my = UIParent:GetCenter(); return math.max(8, math.sqrt((cx / s - mx - x) ^ 2 + (cy / s - my - y) ^ 2)) end
     g:SetScript("OnMouseDown", function() local v0, d0 = A:SizeOf(p), far(); if not v0 then return end g:SetScript("OnUpdate", function() A:SizeTo(p, v0 * far() / d0) end) end)
     local function stop() if g:GetScript("OnUpdate") then g:SetScript("OnUpdate", nil); A:FitBoxes() end end
     g:SetScript("OnMouseUp", stop); g:SetScript("OnHide", stop); g:SetScript("OnEnter", function() b:Look(true) end); g:SetScript("OnLeave", function() b:Look(false) end)
@@ -210,13 +220,13 @@ local function box(p)
   b:EnableMouseWheel(true)
   b:EnableKeyboard(false)
   function b:Fit()
-    local x, y, w, h = spot(p.frame)
+    local x, y, w, h, dx, dy = seen(p)
     if not x then b:Hide(); return end
     b:ClearAllPoints(); b:SetPoint("CENTER", UIParent, "CENTER", x, y)
     b:SetSize(math.max(w, 24), math.max(h, 16))
     local tie = A.db.ties[p.key]
     local to = tie and hub.movers[tie.to]
-    b.at:SetText(("%d, %d%s"):format(A.Round(x), A.Round(y), to and ("  tied to " .. to.label) or ""))
+    b.at:SetText(("%d, %d%s"):format(A.Round(x - dx), A.Round(y - dy), to and ("  tied to " .. to.label) or ""))
   end
   b:SetScript("OnMouseDown", function(_, btn)
     if btn ~= "LeftButton" then return end
@@ -239,7 +249,10 @@ local function box(p)
     end)
   end)
   local function drop() b:SetScript("OnUpdate", nil); b.grab = nil; guides() end
-  b:SetScript("OnMouseUp", drop)
+  b:SetScript("OnMouseUp", function(_, btn)
+    local held = b.grab ~= nil; drop()
+    if btn == "LeftButton" and held and not hub.tying then A:PickBox(p) end          -- (a click, and also a drag: what you had hold of is the chosen one)
+  end)
   b:SetScript("OnHide", drop)
   b:SetScript("OnClick", function(_, btn)
     local t = hub.tying
@@ -252,8 +265,7 @@ local function box(p)
       A:PickBox(p)
       return
     end
-    if btn == "RightButton" then A:ResetPlace(p.key); A:FitBoxes()
-    elseif not b.moved then A:PickBox(p) end
+    if btn == "RightButton" then A:ResetPlace(p.key); A:FitBoxes() end
   end)
   b:SetScript("OnMouseWheel", function(_, d)
     local v, _, _, _, step = A:SizeOf(p)
@@ -282,11 +294,11 @@ function A:FitBoxes()
   for _, q in pairs(hub.movers) do if q.box and q.box:IsShown() then q.box:Fit() end end
 end
 function A:PickBox(p)
-  for _, q in pairs(hub.movers) do
-    if q.box then if q == p then hub.picked = p end q.box.edge:Key(q == p and "gold" or "accent"); if not InCombatLockdown() then q.box:EnableKeyboard(q == p) end end
-  end
   hub.picked = p
-  for _, q in pairs(hub.movers) do if q.box then q.box:Look(false) end end
+  for _, q in pairs(hub.movers) do
+    if q.box then q.box.edge:Key(q == p and "gold" or "accent"); if not InCombatLockdown() then q.box:EnableKeyboard(q == p) end end
+  end
+  for _, q in pairs(hub.movers) do if q.box and q.box.Look then A.Try(q.box.Look, q.box, false) end end          -- (one that goes wrong must not keep the panel shut)
   A:Fire("PICKED", p)
   if p then p.addon:PiecePanel(p) end
   if hub.onPick then A.Try(hub.onPick, p) end
@@ -308,6 +320,8 @@ end
 -- alone (without CollectiveUI): what the chosen piece offers, at the right edge
 local panel
 function A:PiecePanel(p)
+  local same = panel and p and panel.of == p.id and panel:IsShown()
+  if same then panel.l:Read() return end          -- (still the same piece: what you opened stays open)
   if panel then panel:Hide() end
   if not p or not A.arranging or hub.endArrange then return end
   local list, a = A.E.PanelOf(p)
@@ -318,9 +332,10 @@ function A:PiecePanel(p)
     panel.s = U.Scroll(panel); panel.s:SetPoint("TOPLEFT", 12, -38); panel.s:SetPoint("BOTTOMRIGHT", -8, 10); panel.l = A.E.Lines(panel.s, 246, function() C_Timer.After(0.05, function() A:FitBoxes() end) end); panel.l.fold = true
     panel.l.sized = function(h) panel:SetHeight(math.min(520, h + 56)) end
   end
-  panel.t:SetText(p.label); panel:Show(); panel.l:Fill(p.id, list, a)
+  panel.t:SetText(p.label); panel.of = p.id; panel:Show(); panel.l:Fill(p.id, list, a)
 end
 function A:Arrange(on, quiet)
+  if on and not quiet and hub.startArrange and not hub.endArrange then return hub.startArrange(A) end          -- (all addons together have one editor)
   if on and InCombatLockdown() then A:Print("not during a fight."); return false end
   on = on and true or false
   if on and not A:Live() then if not quiet then A:Print(A.held and "it rests while " .. A.held .. " does this job." or "switch it on first.") end return false end
