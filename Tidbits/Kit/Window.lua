@@ -273,7 +273,7 @@ function A:ToggleWindow(page)
   if not f then
     f = U.Panel(UIParent, "bg", "line")
     A.window = f
-    f:SetSize(800, 560); f:SetPoint("CENTER"); f:SetFrameStrata("HIGH"); f:SetToplevel(true); f:EnableMouse(true)
+    f:SetSize(A.cfg.wide and math.max(800, math.min(A.cfg.wide - 230, UIParent:GetWidth() - 20)) or 800, A.cfg.wide and 620 or 560); f:SetPoint("CENTER"); f:SetFrameStrata("HIGH"); f:SetToplevel(true); f:EnableMouse(true)
     f:SetMovable(true); f:SetClampedToScreen(true)
     local head = CreateFrame("Frame", nil, f)
     head:SetPoint("TOPLEFT", 1, -1); head:SetPoint("TOPRIGHT", -1, -1); head:SetHeight(38)

@@ -172,7 +172,7 @@ A.limits, A.allowed, A.colours = {}, {}, {}
 -- places on the screen that make no sense are dropped, whoever wrote them
 local function fine(n) return type(n) == "number" and n == n and math.abs(n) <= 5000 end
 local function tidy(p)
-  if type(p.ed) == "table" then for k, t in pairs(p.ed) do if type(t) ~= "table" then p.ed[k] = nil else for id, v in pairs(t) do if type(v) ~= "table" then t[id] = nil else
+  if type(p.ed) == "table" then for k, t in pairs(p.ed) do if type(t) ~= "table" then p.ed[k] = nil else for id, v in pairs(t) do if type(v) ~= "table" then t[id] = nil elseif A.cfg.edCheck and A.cfg.edCheck(k, id, v) then else          -- (an addon may check its own kind of parts)
     local function n(key, lo, hi) local q = v[key]; if q ~= nil then v[key] = type(q) == "number" and q == q and A.Clamp(q, lo, hi) or nil end end
     n("x", -600, 600); n("y", -400, 400); n("s", 0.3, 4); n("o", 0.05, 1); for _, q in ipairs({ "rnd", "edge", "cut" }) do n(q, q == "cut" and 1 or 0, q == "rnd" and 8 or q == "edge" and 3 or 24); if v[q] then v[q] = math.floor(v[q] + 0.5) end end n("glow", 0, 1); n("len", 0.1, 1.5); n("back", 0, 1)
     for _, q in ipairs({ "tex", "face" }) do local x = v[q]; if type(x) ~= "string" or #x > 100 or not (x:find("^%l+$") or x:find("^sm:[^|%c]+$")) or x == "own" then v[q] = nil end end
@@ -208,10 +208,12 @@ function A:Default(path) local t, k = walk(A.cfg.defaults, path); return t and t
 
 -- ---------------------------------------------------------------- looks: ready-made ones, and your own on top
 A.lookKeys = {}
+A.keepKeys = {}          -- (sizes and such of the pieces: not part of a look, but of your own layout)
 function A:Look(id)
   for _, l in ipairs(A.cfg.looks) do if l.id == id then return l end end
 end
 -- a look only changes the settings it names, everything else stays yours
+function A.Missing(values) local o = {}; for path in pairs(A.lookKeys) do if path ~= "pos" and values[path] == nil then o[path] = true end end return o end
 function A:UseLook(id)
   local l = A:Look(id)
   local values = l and l.values or (A.sv.layouts[id])
@@ -220,9 +222,10 @@ function A:UseLook(id)
     local t, k = walk(A.db, path, true)
     t[k] = A.Copy(v)
   end
+  if not l then for path in pairs(A.Missing(values)) do local d, k = walk(A.cfg.defaults, path); local t, k2 = walk(A.db, path, true); if d then t[k2] = A.Copy(d[k]) end end end          -- (your own layout from before a setting existed: that one as it came)
   if values.pos then A.db.ties = A.Copy(values.ties or {}) end          -- (a look says where everything stands)
   A.db.look = id
-  clean(A.db, A.cfg.defaults); tidy(A.db)
+  clean(A.db, A.cfg.defaults); tidy(A.db); if A.cfg.check then try(A.cfg.check, A.db) end
   if A.PlaceAll then A:PlaceAll() end
   A:Fire("LOOK", id)
   A:Changed("look")
@@ -233,6 +236,7 @@ function A:KeepLayout(name)
   if name == "" or name == "custom" or A:Look(name) then return false end
   local values = {}
   for path in pairs(A.lookKeys) do values[path] = A.Copy(A:Get(path)) end
+  if next(A.keepKeys) then values.pos = A.Copy(A.db.pos); for path in pairs(A.keepKeys) do values[path] = A.Copy(A:Get(path)) end end          -- (a size or a stand without its place would jump)
   values.ties = values.pos and A.Copy(A.db.ties) or nil
   values.round, values.ed = A.db.round, A.Copy(A.db.ed)          -- (your own layouts keep the roundness and what you changed in the editor)
   A.sv.layouts[name] = values
@@ -266,6 +270,7 @@ local function open(name)
   clean(p, A.cfg.defaults); tidy(p)
   if p.look ~= "custom" and not A:Look(p.look) and not A.sv.layouts[p.look] then p.look = "custom" end
   A.db = p
+  if A.cfg.check then try(A.cfg.check, p) end          -- (also a profile from before a setting existed)
 end
 function A:UseProfile(name, copyFrom)
   if type(name) ~= "string" or name == "" then return false end
@@ -479,6 +484,7 @@ function A:Setup(cfg)
   A.cfg = cfg
   cfg.open = cfg.open or {}
   cfg.open.pos, cfg.open.ties = true, true
+  if cfg.dress then cfg.open.ed = true; cfg.defaults.ed = cfg.defaults.ed or {} end          -- (parts can be dressed, the addon has its own place for that)
   if cfg.editor then cfg.open.ed = true; cfg.defaults.ed = cfg.defaults.ed or {}; table.insert(cfg.pages, 1, { name = "Editor", noPreview = true, { "custom", 452, function(row) return A.E.Page(row) end } }) end
   cfg.looks = cfg.looks or {}
   cfg.defaults.on = cfg.defaults.on ~= false
@@ -527,7 +533,6 @@ A:Always("ADDON_LOADED", function(name)
   for _, k in ipairs({ "profiles", "chars", "layouts", "global" }) do if type(sv[k]) ~= "table" then sv[k] = {} end end
   A.sv, A.char = sv, charKey()
   open(A:Profile())
-  if A.cfg.check then try(A.cfg.check, A.db) end
 end)
 A:Always("PLAYER_LOGIN", function()
   if not A.sv then return end

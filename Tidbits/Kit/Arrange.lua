@@ -24,6 +24,9 @@ function A:Piece(key, frame, label, x, y, o)
   local p = { key = key, id = A.cfg.slug .. ":" .. key, frame = frame, label = label, x = x, y = y, o = o or {}, addon = A }
   if not A.pieces[key] then A.pieceOrder[#A.pieceOrder + 1] = key end
   A.pieces[key] = p
+  -- (what belongs to a piece besides its place is kept in every copy and own layout too: its size, and what o.keep names)
+  if p.o.size then A.keepKeys[p.o.size] = true end
+  for _, k in ipairs(p.o.free or {}) do A.keepKeys[k] = true end for _, k in ipairs(p.o.keep or {}) do A.keepKeys[k] = true end
   hub.movers[p.id] = p
   frame:SetMovable(true)
   if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
@@ -74,6 +77,7 @@ end
 function A:MoveTo(key, x, y)
   local p = A.pieces[key]
   if not p then return end
+  if p.o.docked and p.o.undock and p.o.docked() then p.o.undock() end          -- (it stood where something else put it: from now on it is ours)
   local tie = A.db.ties[key]
   if tie then
     local to = hub.movers[tie.to]
@@ -106,6 +110,7 @@ function A:Tie(key, id)
 end
 function A:ResetPlace(key)
   A.db.pos[key], A.db.ties[key] = nil, nil
+  local p = A.pieces[key]; if p and p.o.back then p.o.back() end
   A:Place(key)
   follow(A.pieces[key].id)
   A:Fire("MOVED", key)
@@ -205,10 +210,27 @@ local function box(p)
   function b:Look(over)
     local me = hub.picked == p or over
     b.name:ClearAllPoints(); if me then b.name:SetPoint("BOTTOMLEFT", b, "TOPLEFT", 1, 3) else b.name:SetPoint("CENTER") end
-    local v, d = A:SizeOf(p); b.pct:SetText(me and v and d and d ~= 0 and ("%d%%"):format(v / d * 100 + 0.5) or "")
+    local v, d = A:SizeOf(p); b.pct:SetText(me and p.o.free and ("%d x %d"):format(p.frame:GetWidth() + 0.5, p.frame:GetHeight() + 0.5) or me and v and d and d ~= 0 and ("%d%%"):format(v / d * 100 + 0.5) or "")
     b.at:SetShown(me and true or false); b.bg:SetAlpha(me and 1 or 0.6); if b.grip then b.grip:SetShown(me and true or false) end
   end
-  if p.o.size then          -- pull the corner: bigger or smaller, the middle stays
+  if p.o.free then          -- pull the corner: width and height each on their own, the upper left corner stays
+    local g = CreateFrame("Button", nil, b); b.grip = g; g:SetSize(18, 18); g:SetPoint("BOTTOMRIGHT", 3, -3); g:SetFrameLevel(b:GetFrameLevel() + 5)
+    g.t = g:CreateTexture(nil, "OVERLAY"); g.t:SetAllPoints(); g.t:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"); g.h = g:CreateTexture(nil, "HIGHLIGHT"); g.h:SetAllPoints(); g.h:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    local function mouse() local cx, cy = GetCursorPosition(); local s = UIParent:GetEffectiveScale(); local mx, my = UIParent:GetCenter(); return cx / s - mx, cy / s - my end
+    g:SetScript("OnMouseDown", function()
+      if p.o.docked and p.o.undock and p.o.docked() then p.o.undock() end
+      local x, y, w, h = spot(p.frame); if not x then return end
+      local l, t = x - w / 2, y + h / 2; local mx, my = mouse(); local dx, dy = x + w / 2 - mx, y - h / 2 - my; local lw, lh
+      g:SetScript("OnUpdate", function()
+        local nx, ny = mouse(); local function fit(path, v) local lo, hi = A:Room(path, v); return A.Clamp(math.floor(v + 0.5), lo, hi) end
+        local nw, nh = fit(p.o.free[1], nx + dx - l), fit(p.o.free[2], t - ny - dy)
+        if nw == lw and nh == lh then return end lw, lh = nw, nh
+        A:Set(p.o.free[1], nw); A:Set(p.o.free[2], nh); if p.o.resize then p.o.resize(nw, nh) end A:MoveTo(p.key, l + nw / 2, t - nh / 2); b:Fit(); b:Look(true)
+      end)
+    end)
+    local function stop() if g:GetScript("OnUpdate") then g:SetScript("OnUpdate", nil); A:FitBoxes(); if hub.onSized then hub.onSized() end end end
+    g:SetScript("OnMouseUp", stop); g:SetScript("OnHide", stop); g:SetScript("OnEnter", function() b:Look(true) end); g:SetScript("OnLeave", function() b:Look(false) end)
+  elseif p.o.size then          -- pull the corner: bigger or smaller, the middle stays
     local g = CreateFrame("Button", nil, b); b.grip = g; g:SetSize(18, 18); g:SetPoint("BOTTOMRIGHT", 3, -3); g:SetFrameLevel(b:GetFrameLevel() + 5)
     g.t = g:CreateTexture(nil, "OVERLAY"); g.t:SetAllPoints(); g.t:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"); g.h = g:CreateTexture(nil, "HIGHLIGHT"); g.h:SetAllPoints(); g.h:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     local function far() local cx, cy = GetCursorPosition(); local s = UIParent:GetEffectiveScale(); local x, y = seen(p); local mx, my = UIParent:GetCenter(); return math.max(8, math.sqrt((cx / s - mx - x) ^ 2 + (cy / s - my - y) ^ 2)) end
@@ -268,6 +290,7 @@ local function box(p)
     if btn == "RightButton" then A:ResetPlace(p.key); A:FitBoxes() end
   end)
   b:SetScript("OnMouseWheel", function(_, d)
+    if p.o.docked and p.o.docked() then return end
     local v, _, _, _, step = A:SizeOf(p)
     if v then A:SizeTo(p, v + d * step) end
   end)
@@ -287,7 +310,7 @@ local function box(p)
   b:HookScript("OnEnter", function() b:Look(true) end); b:HookScript("OnLeave", function() b:Look(false) end)
   b:Look(false)
   U.Hint(b, p.label, "Click for its settings. Drag to move, hold Shift to not snap. Arrow keys move the chosen piece one step, with Shift ten." ..
-    (p.o.size and " Pull the corner or turn the wheel for its size." or "") .. " Right-click puts it back.")
+    (p.o.free and " Pull the corner for its size." or p.o.size and " Pull the corner or turn the wheel for its size." or "") .. " Right-click puts it back.")
   return b
 end
 function A:FitBoxes()
